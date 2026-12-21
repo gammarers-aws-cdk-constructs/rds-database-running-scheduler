@@ -237,7 +237,7 @@ exports[`enabled with an alarm topic Should match snapshot 1`] = `
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "cdaeecf8d4bb53be5164f1a8492dc709fadaf5c1e6525040ed4023f6a0e6ae91.zip",
+          "S3Key": "18fbd95b40f01ede6b81fb9db19536d2931d59a1e11765a3d500fee3c45d7b2c.zip",
         },
         "Description": "A function to run the scheduled RDS Database or Cluster.",
         "DurableConfig": {
@@ -302,7 +302,7 @@ exports[`enabled with an alarm topic Should match snapshot 1`] = `
         },
         "FunctionVersion": {
           "Fn::GetAtt": [
-            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F961571642f60a69f6ac22383c4e9fa56ed1",
+            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9617af59895a5c42452599d90fc0f2de44d",
             "Version",
           ],
         },
@@ -310,7 +310,7 @@ exports[`enabled with an alarm topic Should match snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Alias",
     },
-    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F961571642f60a69f6ac22383c4e9fa56ed1": {
+    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9617af59895a5c42452599d90fc0f2de44d": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },
