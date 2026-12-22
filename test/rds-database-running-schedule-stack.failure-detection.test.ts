@@ -1,13 +1,15 @@
 import { App, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { Topic } from 'aws-cdk-lib/aws-sns';
-import type { LambdaFailureDetection } from 'lambda-failure-detector';
-import { RDSDatabaseRunningScheduleStack } from '../src';
+import {
+  RDSDatabaseRunningScheduleStack,
+  type RDSDatabaseRunningSchedulerFailureDetectionProps,
+} from '../src';
 import { baseProps, expectSchedulerWiring } from './stack-helpers';
 
 const alarmTopicArn = 'arn:aws:sns:ap-northeast-1:123456789012:alarm-topic';
 
-const synthesize = (failureDetection?: LambdaFailureDetection): Template => {
+const synthesize = (failureDetection?: RDSDatabaseRunningSchedulerFailureDetectionProps): Template => {
   const app = new App();
   const stack = new RDSDatabaseRunningScheduleStack(app, 'RDSDatabaseRunningScheduleStack', {
     ...baseProps,

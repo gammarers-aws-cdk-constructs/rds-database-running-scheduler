@@ -21,6 +21,7 @@ This AWS CDK construct controls the start and stop of RDS DB instances and Auror
 - **Configurable wait**: Set `resourceWait.intervalSeconds` and `resourceWait.maxSeconds` to control how often each resource is checked and how long the function waits before timing out. Defaults are 60 seconds and 1800 seconds.
 - **Optional Slack notifications**: Set `notification.slack.enable` to `SlackNotificationEnable.ENABLED` and provide `secretName` to post schedule progress and per-resource results to Slack via Secrets Manager. Leave `enable` unset (default `SlackNotificationEnable.DISABLED`), set it to `DISABLED`, or omit `notification.slack` to skip secret lookup, Slack API calls, and related IAM grants. When Slack is enabled, a timeout posts a message unless `notification.slack.notifyOnWaitTimeout` is `WaitTimeoutNotification.DISABLED`.
 - **Opt-in failure detection**: Set `failureDetection.enabled` to `true` to create CloudWatch alarms for the Lambda `Errors` and `Throttles` metrics and for the handler's failure logs (wait timeout, unexpected status, failed execution). Pass an existing SNS topic as `failureDetection.alarmTopic` to be notified. Nothing is created by default, and the construct never creates an SNS topic.
+- **Opt-in saturation detection**: Set `saturationDetection.enabled` to `true` to create CloudWatch alarms when p95 or p99 Duration of an invocation nears the 15-minute function timeout. Pass an existing SNS topic as `saturationDetection.alarmTopic` to be notified. Nothing is created by default, and the construct never creates an SNS topic.
 - **Stop skips unsupported configurations**: A stop leaves RDS Custom, Aurora Serverless v1, and Aurora global database clusters that are not the only cluster in that global database running. The execution result and Slack include the reason. A start still runs them.
 - **Backup defers a stop**: A stop that finds `backing-up` before calling stop waits for the next stop schedule instead of timing out. The result and Slack include the reason. A start still waits through `backing-up`.
 - **Supported resources**: RDS DB instances and RDS Aurora clusters.
@@ -84,11 +85,11 @@ new RDSDatabaseRunningScheduleStack(app, 'RDSDatabaseRunningScheduleStack', {
 app.synth();
 ```
 
-This uses the default schedules: start at 07:50 UTC and stop at 19:05 UTC, Monday–Friday. Slack notifications and failure detection are off. Every region enabled for the account is searched.
+This uses the default schedules: start at 07:50 UTC and stop at 19:05 UTC, Monday–Friday. Slack notifications, failure detection, and saturation detection are off. Every region enabled for the account is searched.
 
 Deploy checklist:
 
-1. Install this package and its peers (`aws-cdk-lib`, `constructs`, `lambda-failure-detector`) in your CDK app.
+1. Install this package and its peers (`aws-cdk-lib`, `constructs`, `lambda-failure-detector`, `lambda-saturation-detector`) in your CDK app.
 2. Tag the RDS DB instances or Aurora clusters you want to control with the same `tagKey` and one of the `tagValues`.
 3. Only when you enable Slack, create the Secrets Manager secret first (see [Slack secret](#slack-secret)).
 4. From the CDK app: `npx cdk deploy RDSDatabaseRunningScheduleStack`
@@ -111,6 +112,20 @@ To search only some regions, list them in `targetRegions`:
 new RDSDatabaseRunningScheduler(scope, 'RDSDatabaseRunningScheduler', {
   targetResource: { tagKey: 'WorkHoursRunning', tagValues: ['YES'] },
   targetRegions: ['ap-northeast-1', 'us-east-1'],
+});
+```
+
+To be alerted when an invocation nears the function timeout, enable saturation detection and pass an SNS topic you already own. The Duration alarms watch each invocation that is not paused on a durable wait. They do not measure the durable `executionTimeout`. The p95 alarm fires at 80% of the 15-minute timeout, and the p99 alarm fires at 90%.
+
+```typescript
+import { Topic } from 'aws-cdk-lib/aws-sns';
+
+new RDSDatabaseRunningScheduler(scope, 'RDSDatabaseRunningScheduler', {
+  targetResource: { tagKey: 'WorkHoursRunning', tagValues: ['YES'] },
+  saturationDetection: {
+    enabled: true,
+    alarmTopic: Topic.fromTopicArn(scope, 'AlarmTopic', 'arn:aws:sns:ap-northeast-1:123456789012:alarm-topic'),
+  },
 });
 ```
 
@@ -169,7 +184,8 @@ Slack is optional. Only when `notification.slack.enable` is `SlackNotificationEn
 | `enableScheduling` | `SchedulingEnable` | No | Whether start and stop schedules are enabled. `ENABLED` or `DISABLED`. Default: `ENABLED`. |
 | `startSchedule` | `Schedule` | No | Start schedule. Default: 07:50 UTC, MON–FRI. |
 | `stopSchedule` | `Schedule` | No | Stop schedule. Default: 19:05 UTC, MON–FRI. |
-| `failureDetection` | `LambdaFailureDetection` | No | Opt-in CloudWatch failure detection from [lambda-failure-detector](https://www.npmjs.com/package/lambda-failure-detector). Alarms are created only when `enabled` is `true`. `alarmTopic` is an optional existing SNS topic for every alarm. Default: no failure detection resources. |
+| `failureDetection` | `RDSDatabaseRunningSchedulerFailureDetectionProps` | No | Opt-in CloudWatch failure detection from [lambda-failure-detector](https://www.npmjs.com/package/lambda-failure-detector). Alarms are created only when `enabled` is `true`. `alarmTopic` is an optional existing SNS topic for every alarm. Default: no failure detection resources. |
+| `saturationDetection` | `RDSDatabaseRunningSchedulerSaturationDetectionProps` | No | Opt-in CloudWatch saturation detection from [lambda-saturation-detector](https://www.npmjs.com/package/lambda-saturation-detector). Duration alarms are created only when `enabled` is `true`. `alarmTopic` is an optional existing SNS topic for those alarms. Default: no saturation detection resources. |
 
 ### Schedule
 
@@ -208,6 +224,20 @@ Slack is optional. Only when `notification.slack.enable` is `SlackNotificationEn
 | `intervalSeconds` | `number` | No | Seconds between status checks. Positive integer. Default: `60`. |
 | `maxSeconds` | `number` | No | Maximum accumulated wait seconds for one resource. Positive integer, greater than or equal to `intervalSeconds`, and at most `6900`. A stop that sees `backing-up` before calling stop does not use this budget. Default: `1800`. |
 
+### FailureDetection
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `enabled` | `boolean` | No | Create failure alarms when `true`. Default: no failure detection resources. |
+| `alarmTopic` | `sns.ITopic` | No | Existing SNS topic for the failure alarms. Omit it to create the alarms without notification actions. |
+
+### SaturationDetection
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `enabled` | `boolean` | No | Create Duration alarms when `true`. Default: no saturation detection resources. |
+| `alarmTopic` | `sns.ITopic` | No | Existing SNS topic for the Duration alarms. Omit it to create the alarms without notification actions. |
+
 ## API
 
 See [API.md](./API.md).
@@ -217,7 +247,8 @@ See [API.md](./API.md).
 - **Node.js**: >= 20.0.0
 - **AWS CDK**: ^2.232.0
 - **constructs**: ^10.5.1
-- **lambda-failure-detector**: ^0.2.1 (peer dependency, used only when `failureDetection.enabled` is `true`)
+- **lambda-failure-detector**: ^0.4.4 (peer dependency, used only when `failureDetection.enabled` is `true`)
+- **lambda-saturation-detector**: ^0.2.4 (peer dependency, used only when `saturationDetection.enabled` is `true`)
 - **AWS**: Account and region with permissions to create EventBridge Scheduler, Lambda, IAM, and CloudWatch Logs; RDS describe/start/stop permissions for targeted resources. Start/stop IAM is scoped to DB instance and cluster ARNs in the account and to `aws:ResourceTag` matching `targetResource`. Resource Groups Tagging API access (`tag:GetResources`) and `ec2:DescribeRegions` are required for resource discovery. Secrets Manager access is required only when Slack notifications are enabled.
 
 ## Notes

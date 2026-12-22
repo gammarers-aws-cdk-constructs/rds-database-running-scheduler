@@ -9,17 +9,14 @@ import {
   ParamsAndSecretsVersions,
   SystemLogLevel,
 } from 'aws-cdk-lib/aws-lambda';
-import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
+import { FilterPattern, LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { Schedule as SchedulerSchedule, ScheduleExpression, ScheduleTargetInput } from 'aws-cdk-lib/aws-scheduler';
 import { LambdaInvoke } from 'aws-cdk-lib/aws-scheduler-targets';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
+import { type ITopic } from 'aws-cdk-lib/aws-sns';
 import { Construct } from 'constructs';
-import {
-  createLambdaFailureDetector,
-  type LambdaFailureDetection,
-  type LambdaFailureDetector,
-  type LogFailureFilter,
-} from 'lambda-failure-detector';
+import { LambdaFailureDetector } from 'lambda-failure-detector';
+import { LambdaSaturationDetector } from 'lambda-saturation-detector';
 import { RunningScheduleFunction } from './funcs/running-schedule-function';
 import {
   DEFAULT_MAX_WAIT_SECONDS,
@@ -189,7 +186,58 @@ export interface RDSDatabaseRunningSchedulerProps {
    * creates an SNS topic, and without `alarmTopic` the alarms have no notification actions.
    * @default - no failure detection resources are created
    */
-  readonly failureDetection?: LambdaFailureDetection;
+  readonly failureDetection?: RDSDatabaseRunningSchedulerFailureDetectionProps;
+  /**
+   * Opt-in CloudWatch saturation detection for the scheduler Lambda.
+   *
+   * Alarms are created only when `saturationDetection.enabled` is `true`. They watch
+   * p95 and p99 Duration of each invocation that is not paused on a durable wait.
+   * The durable `executionTimeout` is not measured. The p95 threshold is 80% of the
+   * 15-minute function timeout, and the p99 threshold is 90% of that timeout.
+   * Set `alarmTopic` to attach an existing SNS topic to both alarms. The construct
+   * never creates an SNS topic, and without `alarmTopic` the alarms have no
+   * notification actions.
+   * @default - no saturation detection resources are created
+   */
+  readonly saturationDetection?: RDSDatabaseRunningSchedulerSaturationDetectionProps;
+}
+
+/**
+ * Opt-in failure detection for the scheduler Lambda.
+ *
+ * Alarms are created only when `enabled` is `true`. `alarmTopic` is an existing
+ * SNS topic. The construct never creates a topic.
+ */
+export interface RDSDatabaseRunningSchedulerFailureDetectionProps {
+  /**
+   * When true, creates failure alarms and log-based metrics.
+   * @default false
+   */
+  readonly enabled?: boolean;
+  /**
+   * Existing SNS topic notified when a failure alarm enters ALARM.
+   * Omit it to create the alarms without notification actions.
+   */
+  readonly alarmTopic?: ITopic;
+}
+
+/**
+ * Opt-in saturation detection for the scheduler Lambda.
+ *
+ * Alarms are created only when `enabled` is `true`. `alarmTopic` is an existing
+ * SNS topic. The construct never creates a topic.
+ */
+export interface RDSDatabaseRunningSchedulerSaturationDetectionProps {
+  /**
+   * When true, creates Duration alarms that fire as an invocation nears the function timeout.
+   * @default false
+   */
+  readonly enabled?: boolean;
+  /**
+   * Existing SNS topic notified when a saturation alarm enters ALARM.
+   * Omit it to create the alarms without notification actions.
+   */
+  readonly alarmTopic?: ITopic;
 }
 
 /**
@@ -330,6 +378,15 @@ const rdsResourceTagCondition = (
  */
 const DURABLE_EXECUTION_TIMEOUT = Duration.hours(2);
 
+/** Invocation timeout. The duration alarms use this same value. */
+const FUNCTION_TIMEOUT = Duration.minutes(15);
+
+/** p95 Duration alarm fires at this fraction of {@link FUNCTION_TIMEOUT}. */
+const DURATION_P95_TIMEOUT_RATIO = 0.8;
+
+/** p99 Duration alarm fires at this fraction of {@link FUNCTION_TIMEOUT}. */
+const DURATION_P99_TIMEOUT_RATIO = 0.9;
+
 /**
  * Failed schedule invocations stay inside one cron firing.
  *
@@ -355,26 +412,26 @@ const FAILURE_METRIC_NAMESPACE = 'RDSDatabaseRunningScheduler';
  * `ScheduleExecutionFailed` is logged for every failed execution, so it also fires
  * together with the two cause-specific alarms.
  */
-const RUNNING_SCHEDULER_LOG_FILTERS: LogFailureFilter[] = [
-  {
+const RUNNING_SCHEDULER_LOG_FILTERS = Object.freeze([
+  Object.freeze({
     id: LOG_MARKER_RESOURCE_WAIT_TIMED_OUT,
-    filterPattern: `"${LOG_MARKER_RESOURCE_WAIT_TIMED_OUT}"`,
+    filterPattern: FilterPattern.literal(`"${LOG_MARKER_RESOURCE_WAIT_TIMED_OUT}"`),
     metricNamespace: FAILURE_METRIC_NAMESPACE,
     metricName: LOG_MARKER_RESOURCE_WAIT_TIMED_OUT,
-  },
-  {
+  }),
+  Object.freeze({
     id: LOG_MARKER_RESOURCE_STATUS_UNEXPECTED,
-    filterPattern: `"${LOG_MARKER_RESOURCE_STATUS_UNEXPECTED}"`,
+    filterPattern: FilterPattern.literal(`"${LOG_MARKER_RESOURCE_STATUS_UNEXPECTED}"`),
     metricNamespace: FAILURE_METRIC_NAMESPACE,
     metricName: LOG_MARKER_RESOURCE_STATUS_UNEXPECTED,
-  },
-  {
+  }),
+  Object.freeze({
     id: LOG_MARKER_SCHEDULE_EXECUTION_FAILED,
-    filterPattern: `"${LOG_MARKER_SCHEDULE_EXECUTION_FAILED}"`,
+    filterPattern: FilterPattern.literal(`"${LOG_MARKER_SCHEDULE_EXECUTION_FAILED}"`),
     metricNamespace: FAILURE_METRIC_NAMESPACE,
     metricName: LOG_MARKER_SCHEDULE_EXECUTION_FAILED,
-  },
-];
+  }),
+] as const);
 
 /**
  * CDK construct that provisions a durable Lambda workflow and EventBridge
@@ -403,7 +460,8 @@ const RUNNING_SCHEDULER_LOG_FILTERS: LogFailureFilter[] = [
  * reasons, and, by default, a timeout message. Otherwise Secrets Manager
  * lookup, Slack API calls, and related IAM grants are skipped. When
  * `failureDetection.enabled` is `true`, CloudWatch alarms watch the Lambda
- * and the handler's failure logs.
+ * and the handler's failure logs. When `saturationDetection.enabled` is `true`,
+ * Duration alarms watch invocations that are not paused on a durable wait.
  */
 export class RDSDatabaseRunningScheduler extends Construct {
   /**
@@ -443,7 +501,7 @@ export class RDSDatabaseRunningScheduler extends Construct {
     const runningScheduleFunction = new RunningScheduleFunction(this, 'RunningScheduleFunction', {
       description: 'A function to run the scheduled RDS Database or Cluster.',
       architecture: Architecture.ARM_64,
-      timeout: Duration.minutes(15),
+      timeout: FUNCTION_TIMEOUT,
       memorySize: 512,
       retryAttempts: 2,
       durableConfig: {
@@ -528,12 +586,27 @@ export class RDSDatabaseRunningScheduler extends Construct {
     const runningScheduleFunctionAlias = runningScheduleFunction.addAlias('live');
 
     // Created only when `failureDetection.enabled` is true. Reuses this construct's log group for the log filters.
-    this.failureDetector = createLambdaFailureDetector(this, 'FailureDetector', {
-      failureDetection: props.failureDetection,
-      lambdaFunction: runningScheduleFunction,
-      logGroup,
-      logFilters: RUNNING_SCHEDULER_LOG_FILTERS,
-    });
+    if (props.failureDetection?.enabled === true) {
+      this.failureDetector = new LambdaFailureDetector(this, 'FailureDetector', {
+        topic: props.failureDetection.alarmTopic,
+        lambdaFunction: runningScheduleFunction,
+        logGroup,
+        logFailureFilters: [...RUNNING_SCHEDULER_LOG_FILTERS],
+      });
+    }
+
+    // Created only when `saturationDetection.enabled` is true. Duration alarms use the same timeout as the function.
+    if (props.saturationDetection?.enabled === true) {
+      new LambdaSaturationDetector(this, 'SaturationDetection', {
+        alarmTopic: props.saturationDetection.alarmTopic,
+        lambdaFunction: runningScheduleFunction,
+        durationNearTimeout: {
+          timeout: FUNCTION_TIMEOUT,
+          p95Ratio: DURATION_P95_TIMEOUT_RATIO,
+          p99Ratio: DURATION_P99_TIMEOUT_RATIO,
+        },
+      });
+    }
 
     // Undefined keeps the schedules enabled. Only an explicit disabled value turns them off.
     const scheduleEnabled = props.enableScheduling !== SchedulingEnable.DISABLED;

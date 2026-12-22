@@ -41,6 +41,7 @@ export class RDSDatabaseRunningScheduleStack extends Stack {
       stopSchedule: props.stopSchedule,
       startSchedule: props.startSchedule,
       failureDetection: props.failureDetection,
+      saturationDetection: props.saturationDetection,
     });
   }
 }
