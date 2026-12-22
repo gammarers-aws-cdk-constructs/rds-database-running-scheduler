@@ -67,9 +67,11 @@ import {
   nextWaitStep,
   RESOURCE_STATUS,
   resolveResourceWait,
+  shouldContinueWaitLoop,
   STOP_REQUEST,
   type ResolvedResourceWait,
   type StopRequest,
+  type WaitLoopSignal,
 } from './core/running-schedule-wait';
 
 /**
@@ -561,6 +563,8 @@ const processing = async (
   let iteration = 0;
   let elapsedWaitSeconds = 0;
   let stopRequest: StopRequest = STOP_REQUEST.NOT_SENT;
+  let signal: WaitLoopSignal = 'open';
+  let settledResult!: ProcessingResult;
 
   const toResult = (status: string, reason?: string): ProcessingResult => {
     const result: ProcessingResult = {
@@ -597,7 +601,9 @@ const processing = async (
         memberWriters: statusResult.memberWriters,
       });
       if (reason !== undefined) {
-        return toResult('skipped', reason);
+        settledResult = toResult('skipped', reason);
+        signal = 'settled';
+        continue;
       }
     }
 
@@ -614,7 +620,9 @@ const processing = async (
     });
 
     if (step.kind === 'finish') {
-      return toResult(step.status, step.reason);
+      settledResult = toResult(step.status, step.reason);
+      signal = 'settled';
+      continue;
     }
     // Step and wait names carry the iteration so each attempt stays unique across replays.
     if (step.kind === 'pause' && step.command === 'start' && target.type === 'db') {
@@ -646,7 +654,9 @@ const processing = async (
     }
 
     iteration += 1;
-  } while (true);
+  } while (shouldContinueWaitLoop(signal));
+
+  return settledResult;
 };
 
 /**
