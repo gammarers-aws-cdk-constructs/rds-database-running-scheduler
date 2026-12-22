@@ -145,7 +145,7 @@ new RDSDatabaseRunningScheduler(scope, 'RDSDatabaseRunningScheduler', {
 
 The Stack takes the same props, so the same options work with `RDSDatabaseRunningScheduleStack`.
 
-For Aurora, tagging the cluster is sufficient. If only member DB instances carry the tag, the Lambda reads `DBClusterIdentifier` and applies cluster-level start/stop once, without conflicting instance-level operations.
+For Aurora, tagging the cluster is sufficient. If only member DB instances carry the tag, the Lambda reads `DBClusterIdentifier` and applies cluster-level start/stop once, without conflicting instance-level operations. Start and stop IAM allows those cluster calls only when the cluster itself has the same `tagKey` and one of the `tagValues`. If the cluster lacks that tag, the start or stop is denied and that resource fails.
 
 ### Slack secret
 
@@ -233,7 +233,7 @@ Start with the Lambda log group (`/aws/lambda/<function name>`). It keeps logs f
 When nothing seems to happen, check these in order:
 
 1. The schedules were not created with `enableScheduling: SchedulingEnable.DISABLED`.
-2. The resources carry the exact `tagKey` and one of the `tagValues`.
+2. The resources carry the exact `tagKey` and one of the `tagValues`. For Aurora, start and stop run against the cluster, so the cluster itself must carry that tag even when only a member instance was discovered. Without the tag on the cluster, IAM denies the cluster start or stop and that resource fails.
 3. The resources are in a searched region: every enabled region by default, or only `targetRegions` when it is set.
 4. The resource is not a cluster that no longer exists, which is skipped silently. A DB instance that no longer exists fails that resource instead.
 5. A stop of RDS Custom, Aurora Serverless v1, or a global database cluster that cannot be stopped is skipped with a reason in the execution result and, when Slack is enabled, in the thread. That skip does not fail the run.
