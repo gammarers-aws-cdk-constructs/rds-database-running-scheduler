@@ -90,7 +90,7 @@ exports[`custom start/stop schedule Should match snapshot 1`] = `
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "fb2f3ce671be0fe81fc15f3babf3b3841ca58dfc7bbeffe692d615af31c8eb0f.zip",
+          "S3Key": "6c54c5b614bbe4781a38b9e862fc561224afb6080506cd120a55eacabc6123ec.zip",
         },
         "Description": "A function to run the scheduled RDS Database or Cluster.",
         "DurableConfig": {
@@ -155,7 +155,7 @@ exports[`custom start/stop schedule Should match snapshot 1`] = `
         },
         "FunctionVersion": {
           "Fn::GetAtt": [
-            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96199dfab47b3247445eca25953111a8a2d",
+            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9614edb2df09cdd5d42347b89068b1976df",
             "Version",
           ],
         },
@@ -163,7 +163,7 @@ exports[`custom start/stop schedule Should match snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Alias",
     },
-    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96199dfab47b3247445eca25953111a8a2d": {
+    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9614edb2df09cdd5d42347b89068b1976df": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },
@@ -595,7 +595,7 @@ exports[`default schedule with Slack Should match snapshot 1`] = `
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "fb2f3ce671be0fe81fc15f3babf3b3841ca58dfc7bbeffe692d615af31c8eb0f.zip",
+          "S3Key": "6c54c5b614bbe4781a38b9e862fc561224afb6080506cd120a55eacabc6123ec.zip",
         },
         "Description": "A function to run the scheduled RDS Database or Cluster.",
         "DurableConfig": {
@@ -660,7 +660,7 @@ exports[`default schedule with Slack Should match snapshot 1`] = `
         },
         "FunctionVersion": {
           "Fn::GetAtt": [
-            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96199dfab47b3247445eca25953111a8a2d",
+            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9614edb2df09cdd5d42347b89068b1976df",
             "Version",
           ],
         },
@@ -668,7 +668,7 @@ exports[`default schedule with Slack Should match snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Alias",
     },
-    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96199dfab47b3247445eca25953111a8a2d": {
+    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9614edb2df09cdd5d42347b89068b1976df": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },
@@ -1100,7 +1100,7 @@ exports[`disabled scheduling Should match snapshot 1`] = `
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "fb2f3ce671be0fe81fc15f3babf3b3841ca58dfc7bbeffe692d615af31c8eb0f.zip",
+          "S3Key": "6c54c5b614bbe4781a38b9e862fc561224afb6080506cd120a55eacabc6123ec.zip",
         },
         "Description": "A function to run the scheduled RDS Database or Cluster.",
         "DurableConfig": {
@@ -1165,7 +1165,7 @@ exports[`disabled scheduling Should match snapshot 1`] = `
         },
         "FunctionVersion": {
           "Fn::GetAtt": [
-            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96199dfab47b3247445eca25953111a8a2d",
+            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9614edb2df09cdd5d42347b89068b1976df",
             "Version",
           ],
         },
@@ -1173,7 +1173,7 @@ exports[`disabled scheduling Should match snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Alias",
     },
-    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96199dfab47b3247445eca25953111a8a2d": {
+    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9614edb2df09cdd5d42347b89068b1976df": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },
@@ -1538,7 +1538,7 @@ exports[`slack.enable false with secretName Should match snapshot 1`] = `
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "fb2f3ce671be0fe81fc15f3babf3b3841ca58dfc7bbeffe692d615af31c8eb0f.zip",
+          "S3Key": "6c54c5b614bbe4781a38b9e862fc561224afb6080506cd120a55eacabc6123ec.zip",
         },
         "Description": "A function to run the scheduled RDS Database or Cluster.",
         "DurableConfig": {
@@ -1582,7 +1582,7 @@ exports[`slack.enable false with secretName Should match snapshot 1`] = `
         },
         "FunctionVersion": {
           "Fn::GetAtt": [
-            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96124fd9a788c711fd9dcb9ecf55893b492",
+            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F961374b1c389834e2fe715feb902d401784",
             "Version",
           ],
         },
@@ -1590,7 +1590,7 @@ exports[`slack.enable false with secretName Should match snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Alias",
     },
-    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96124fd9a788c711fd9dcb9ecf55893b492": {
+    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F961374b1c389834e2fe715feb902d401784": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },
@@ -1928,7 +1928,7 @@ exports[`without Slack notification Should match snapshot 1`] = `
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "fb2f3ce671be0fe81fc15f3babf3b3841ca58dfc7bbeffe692d615af31c8eb0f.zip",
+          "S3Key": "6c54c5b614bbe4781a38b9e862fc561224afb6080506cd120a55eacabc6123ec.zip",
         },
         "Description": "A function to run the scheduled RDS Database or Cluster.",
         "DurableConfig": {
@@ -1972,7 +1972,7 @@ exports[`without Slack notification Should match snapshot 1`] = `
         },
         "FunctionVersion": {
           "Fn::GetAtt": [
-            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96124fd9a788c711fd9dcb9ecf55893b492",
+            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F961374b1c389834e2fe715feb902d401784",
             "Version",
           ],
         },
@@ -1980,7 +1980,7 @@ exports[`without Slack notification Should match snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Alias",
     },
-    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F96124fd9a788c711fd9dcb9ecf55893b492": {
+    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F961374b1c389834e2fe715feb902d401784": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },

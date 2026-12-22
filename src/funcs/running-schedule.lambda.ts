@@ -60,8 +60,7 @@ import {
 } from './core/running-schedule-replicas';
 import { stopSkipReason } from './core/running-schedule-stop-skip';
 import {
-  collectClusterKeysFromArns,
-  filterClusterMemberDbs,
+  collapseClusterMemberDbs,
   parseRdsArn,
 } from './core/running-schedule-targets';
 import {
@@ -199,26 +198,22 @@ const getRdsClient = (region: string): RDSClient => {
 };
 
 /**
- * Deduplicates discovered RDS ARNs by excluding cluster member DB instances when
- * their parent cluster is also present in the list.
+ * Collapses discovered RDS ARNs so Aurora member DB instances are controlled
+ * through their parent cluster.
  *
- * Cluster-level start/stop takes priority to avoid conflicting operations on
- * Aurora resources returned by both `rds:cluster` and `rds:db` type filters.
+ * DescribeDBInstances supplies `DBClusterIdentifier` even when tag discovery
+ * returned only the member. Cluster-level start/stop takes priority over
+ * instance-level operations, which Aurora rejects.
  *
  * @param arns RDS resource ARNs returned by the Resource Groups Tagging API.
  * @returns Deduplicated ARNs ready for start/stop processing.
  * @throws {Error} When `DescribeDBInstances` fails for a targeted DB instance.
  */
 const deduplicateTargetResources = async (arns: string[]): Promise<string[]> => {
-  const clusterKeys = collectClusterKeysFromArns(arns);
-  if (clusterKeys.size === 0) {
-    return arns;
-  }
-
   const dbClusterIdentifiers = new Map<string, string | undefined>();
   for (const arn of arns) {
     const info = parseRdsArn(arn);
-    if (info.type !== 'db') {
+    if (info.type !== 'db' || info.region === '') {
       continue;
     }
     const rds = getRdsClient(info.region);
@@ -228,7 +223,7 @@ const deduplicateTargetResources = async (arns: string[]): Promise<string[]> => 
     dbClusterIdentifiers.set(arn, response.DBInstances?.[0]?.DBClusterIdentifier);
   }
 
-  return filterClusterMemberDbs(arns, dbClusterIdentifiers, clusterKeys);
+  return collapseClusterMemberDbs(arns, dbClusterIdentifiers);
 };
 
 /**
@@ -545,7 +540,7 @@ const describeTarget = async (
  * correctly.
  *
  * @param context Durable execution context.
- * @param targetResource Target RDS resource ARN after cluster-priority deduplication.
+ * @param targetResource Target RDS resource ARN after Aurora member collapse.
  * @param mode Requested operation mode.
  * @param waitSettings Validated interval and maximum wait for this resource.
  * @returns Final processing result, including a reason when a stop is skipped or deferred.
@@ -665,8 +660,9 @@ const processing = async (
  * searches each region with its own `ResourceGroupsTaggingAPIClient`, because
  * the Resource Groups Tagging API returns only resources in the region of the
  * client. `TARGET_REGIONS` (a JSON array, default `[]`) narrows the search; an
- * empty array searches every enabled region. When both a cluster and its member
- * DB instances match the tag filter, only the cluster ARN is processed.
+ * empty array searches every enabled region. A tagged Aurora member is rewritten
+ * to its parent cluster from `DescribeDBInstances.DBClusterIdentifier`, and each
+ * cluster is processed once even when the cluster ARN itself was not tagged.
  * When a tagged source and its tagged read replicas are all present in the
  * searched regions of the same account, a stop processes the replicas first
  * and a start waits until the source is available before starting replicas.

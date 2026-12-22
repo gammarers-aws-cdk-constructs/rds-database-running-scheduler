@@ -17,7 +17,7 @@ export interface RDSDatabaseRunningScheduleStackProps extends RDSDatabaseRunning
  * CDK stack that provisions scheduled start/stop control for tagged RDS resources
  * in the enabled regions of the deployment account, or only in `targetRegions`.
  *
- * Delegates resource discovery, cluster-priority deduplication, start/stop
+ * Delegates resource discovery, Aurora member-to-cluster collapse, start/stop
  * execution, per-resource wait limits, and optional Slack notifications to
  * {@link RDSDatabaseRunningScheduler}.
  */

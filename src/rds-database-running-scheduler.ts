@@ -383,8 +383,8 @@ const RUNNING_SCHEDULER_LOG_FILTERS: LogFailureFilter[] = [
  * The Lambda lists the regions enabled for the account and searches each one
  * with the Resource Groups Tagging API, following each page until the last.
  * `targetRegions` limits that search. Aurora cluster member instances are
- * deduplicated when the parent cluster is also tagged, and each remaining
- * resource is controlled in the region encoded in its ARN. A tagged source
+ * rewritten to their parent cluster from DescribeDBInstances, and each
+ * remaining resource is controlled in the region encoded in its ARN. A tagged source
  * and its tagged read replicas are stopped from the replicas first, and
  * started from the source first. A replica chain whose order cannot be
  * established is skipped with a reason.

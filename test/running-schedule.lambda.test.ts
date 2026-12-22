@@ -376,6 +376,7 @@ describe('Start mode', () => {
       .on(DescribeDBInstancesCommand)
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available' }] });
     rdsMock.on(StartDBInstanceCommand).resolves({});
     mockPostMessage.mockResolvedValue({
@@ -440,6 +441,7 @@ describe('Stop mode', () => {
       .on(DescribeDBInstancesCommand)
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available' }] })
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] });
     rdsMock.on(StopDBInstanceCommand).resolves({});
 
@@ -480,11 +482,74 @@ describe('Stop mode', () => {
   });
 });
 
+describe('Aurora member-only tags', () => {
+  const memberArn = `arn:aws:rds:${REGION}:${ACCOUNT}:db:test-cluster-instance-1`;
+  const secondMemberArn = `arn:aws:rds:${REGION}:${ACCOUNT}:db:test-cluster-instance-2`;
+
+  it('stops the parent cluster when only a member instance is tagged', async () => {
+    mockDiscoveredResources([memberArn]);
+    rdsMock.on(DescribeDBInstancesCommand).resolves({
+      DBInstances: [{
+        DBInstanceStatus: 'available',
+        DBClusterIdentifier: 'test-cluster',
+      }],
+    });
+    rdsMock
+      .on(DescribeDBClustersCommand)
+      .resolvesOnce({ DBClusters: [{ Status: 'available' }] })
+      .resolvesOnce({ DBClusters: [{ Status: 'stopped' }] });
+    rdsMock.on(StopDBClusterCommand).resolves({});
+
+    const { result } = await runToSuccess('Stop');
+
+    expect(result.results).toEqual([
+      expect.objectContaining({
+        resource: clusterArn,
+        identifier: 'test-cluster',
+        type: 'cluster',
+        status: 'stopped',
+      }),
+    ]);
+    expect(rdsMock).toHaveReceivedCommandWith(StopDBClusterCommand, {
+      DBClusterIdentifier: 'test-cluster',
+    });
+    expect(rdsMock).not.toHaveReceivedCommand(StopDBInstanceCommand);
+  });
+
+  it('starts the parent cluster once when two member instances are tagged', async () => {
+    mockDiscoveredResources([memberArn, secondMemberArn]);
+    rdsMock.on(DescribeDBInstancesCommand).resolves({
+      DBInstances: [{
+        DBInstanceStatus: 'stopped',
+        DBClusterIdentifier: 'test-cluster',
+      }],
+    });
+    rdsMock
+      .on(DescribeDBClustersCommand)
+      .resolvesOnce({ DBClusters: [{ Status: 'stopped' }] })
+      .resolvesOnce({ DBClusters: [{ Status: 'available' }] });
+    rdsMock.on(StartDBClusterCommand).resolves({});
+
+    const { result } = await runToSuccess('Start');
+
+    expect(result.processed).toBe(1);
+    expect(result.results[0]).toMatchObject({
+      resource: clusterArn,
+      identifier: 'test-cluster',
+      type: 'cluster',
+      status: 'available',
+    });
+    expect(rdsMock).toHaveReceivedCommandTimes(StartDBClusterCommand, 1);
+    expect(rdsMock).not.toHaveReceivedCommand(StartDBInstanceCommand);
+  });
+});
+
 describe('transitioning statuses', () => {
   it('waits while the DB instance is starting, then returns available', async () => {
     mockDiscoveredResources([dbArn]);
     rdsMock
       .on(DescribeDBInstancesCommand)
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'starting' }] })
@@ -498,7 +563,7 @@ describe('transitioning statuses', () => {
       { name: 'wait-db-test-db-0', seconds: 60 },
       { name: 'wait-db-test-db-1', seconds: 60 },
     ]);
-    expect(rdsMock).toHaveReceivedCommandTimes(DescribeDBInstancesCommand, 4);
+    expect(rdsMock).toHaveReceivedCommandTimes(DescribeDBInstancesCommand, 5);
   });
 
   it('waits while the cluster is stopping, then returns stopped', async () => {
@@ -530,6 +595,7 @@ describe('transitioning statuses', () => {
       .on(DescribeDBInstancesCommand)
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: transitioning }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: transitioning }] })
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: transitioning }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available' }] });
     rdsMock.on(StartDBInstanceCommand).resolves({});
@@ -548,6 +614,7 @@ describe('transitioning statuses', () => {
     mockDiscoveredResources([dbArn]);
     rdsMock
       .on(DescribeDBInstancesCommand)
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'storage-optimization' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'storage-optimization' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'storage-optimization' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] });
@@ -775,6 +842,7 @@ describe('unstoppable stop', () => {
     rdsMock.on(DescribeDBInstancesCommand)
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped', Engine: 'custom-oracle-ee' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped', Engine: 'custom-oracle-ee' }] })
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped', Engine: 'custom-oracle-ee' }] })
       .resolves({ DBInstances: [{ DBInstanceStatus: 'available', Engine: 'custom-oracle-ee' }] });
     rdsMock.on(StartDBInstanceCommand).resolves({});
 
@@ -855,6 +923,7 @@ describe('backup deferral', () => {
     rdsMock.on(DescribeDBInstancesCommand)
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available', Engine: 'postgres' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available', Engine: 'postgres' }] })
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available', Engine: 'postgres' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'backing-up', Engine: 'postgres' }] })
       .resolves({ DBInstances: [{ DBInstanceStatus: 'stopped', Engine: 'postgres' }] });
     rdsMock.on(StopDBInstanceCommand).resolves({});
@@ -904,6 +973,7 @@ describe('backup deferral', () => {
   it('waits through backing-up before starting', async () => {
     mockDiscoveredResources([dbArn]);
     rdsMock.on(DescribeDBInstancesCommand)
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'backing-up' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'backing-up' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'backing-up' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
@@ -1169,6 +1239,7 @@ describe('configurable wait', () => {
       .on(DescribeDBInstancesCommand)
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'available' }] });
     rdsMock.on(StartDBInstanceCommand).resolves({});
 
@@ -1183,6 +1254,7 @@ describe('configurable wait', () => {
     mockDiscoveredResources([dbArn]);
     rdsMock
       .on(DescribeDBInstancesCommand)
+      .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'stopped' }] })
       .resolvesOnce({ DBInstances: [{ DBInstanceStatus: 'starting' }] })

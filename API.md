@@ -11,8 +11,8 @@ CDK construct that provisions a durable Lambda workflow and EventBridge schedule
 The Lambda lists the regions enabled for the account and searches each one
 with the Resource Groups Tagging API, following each page until the last.
 `targetRegions` limits that search. Aurora cluster member instances are
-deduplicated when the parent cluster is also tagged, and each remaining
-resource is controlled in the region encoded in its ARN. A tagged source
+rewritten to their parent cluster from DescribeDBInstances, and each
+remaining resource is controlled in the region encoded in its ARN. A tagged source
 and its tagged read replicas are stopped from the replicas first, and
 started from the source first. A replica chain whose order cannot be
 established is skipped with a reason.
@@ -193,7 +193,7 @@ Undefined unless `failureDetection.enabled` is `true`.
 
 CDK stack that provisions scheduled start/stop control for tagged RDS resources in the enabled regions of the deployment account, or only in `targetRegions`.
 
-Delegates resource discovery, cluster-priority deduplication, start/stop
+Delegates resource discovery, Aurora member-to-cluster collapse, start/stop
 execution, per-resource wait limits, and optional Slack notifications to
 {@link RDSDatabaseRunningScheduler}.
 
