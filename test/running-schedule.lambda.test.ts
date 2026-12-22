@@ -148,8 +148,9 @@ interface Run {
   readonly execution: TestResult<ScheduleResult>;
 }
 
+const runner = new LocalDurableTestRunner<ScheduleResult>({ handlerFunction: handler });
+
 const invoke = async (event: ScheduleEvent): Promise<Run> => {
-  const runner = new LocalDurableTestRunner<ScheduleResult>({ handlerFunction: handler });
   const execution = await runner.run({ payload: event });
   return { runner, execution };
 };
@@ -197,6 +198,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  runner.reset();
   jest.clearAllMocks();
   rdsMock.reset();
   taggingMock.reset();
