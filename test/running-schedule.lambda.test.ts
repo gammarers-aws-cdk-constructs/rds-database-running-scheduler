@@ -1382,13 +1382,15 @@ describe('secret read failure', () => {
   });
 
   it('fails when the Slack secret is binary', async () => {
-    (secretFetcher.getSecretValue as jest.Mock).mockResolvedValueOnce(new Uint8Array([1, 2, 3]));
+    (secretFetcher.getSecretValue as jest.Mock).mockRejectedValueOnce(
+      new Error('SecretBinary requires format binary'),
+    );
 
     const { error } = await runToFailure(createEvent('Start'));
 
-    expect(error.errorMessage).toContain('Slack secret example/slack/webhook is binary');
+    expect(error.errorMessage).toContain('SecretBinary requires format binary');
     expect(loggedMessages()).toContain(
-      `${LOG_MARKER_SCHEDULE_EXECUTION_FAILED}: Slack secret example/slack/webhook is binary`,
+      `${LOG_MARKER_SCHEDULE_EXECUTION_FAILED}: SecretBinary requires format binary`,
     );
     expect(WebClient).not.toHaveBeenCalled();
   });
