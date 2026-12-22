@@ -51,19 +51,27 @@ import {
   mapItemOutcomes,
   type ObservedMapItemState,
 } from './core/running-schedule-map';
+import {
+  planReplicaProcessUnits,
+  replicaRelationFromDescribe,
+  type ReplicaProcessUnit,
+  type ReplicaRelation,
+  type ReplicaTarget,
+} from './core/running-schedule-replicas';
 import { stopSkipReason } from './core/running-schedule-stop-skip';
 import {
-  collectClusterKeysFromArns,
-  filterClusterMemberDbs,
+  collapseClusterMemberDbs,
   parseRdsArn,
 } from './core/running-schedule-targets';
 import {
   nextWaitStep,
   RESOURCE_STATUS,
   resolveResourceWait,
+  shouldContinueWaitLoop,
   STOP_REQUEST,
   type ResolvedResourceWait,
   type StopRequest,
+  type WaitLoopSignal,
 } from './core/running-schedule-wait';
 
 /**
@@ -192,26 +200,22 @@ const getRdsClient = (region: string): RDSClient => {
 };
 
 /**
- * Deduplicates discovered RDS ARNs by excluding cluster member DB instances when
- * their parent cluster is also present in the list.
+ * Collapses discovered RDS ARNs so Aurora member DB instances are controlled
+ * through their parent cluster.
  *
- * Cluster-level start/stop takes priority to avoid conflicting operations on
- * Aurora resources returned by both `rds:cluster` and `rds:db` type filters.
+ * DescribeDBInstances supplies `DBClusterIdentifier` even when tag discovery
+ * returned only the member. Cluster-level start/stop takes priority over
+ * instance-level operations, which Aurora rejects.
  *
  * @param arns RDS resource ARNs returned by the Resource Groups Tagging API.
  * @returns Deduplicated ARNs ready for start/stop processing.
  * @throws {Error} When `DescribeDBInstances` fails for a targeted DB instance.
  */
 const deduplicateTargetResources = async (arns: string[]): Promise<string[]> => {
-  const clusterKeys = collectClusterKeysFromArns(arns);
-  if (clusterKeys.size === 0) {
-    return arns;
-  }
-
   const dbClusterIdentifiers = new Map<string, string | undefined>();
   for (const arn of arns) {
     const info = parseRdsArn(arn);
-    if (info.type !== 'db') {
+    if (info.type !== 'db' || info.region === '') {
       continue;
     }
     const rds = getRdsClient(info.region);
@@ -221,7 +225,50 @@ const deduplicateTargetResources = async (arns: string[]): Promise<string[]> => 
     dbClusterIdentifiers.set(arn, response.DBInstances?.[0]?.DBClusterIdentifier);
   }
 
-  return filterClusterMemberDbs(arns, dbClusterIdentifiers, clusterKeys);
+  return collapseClusterMemberDbs(arns, dbClusterIdentifiers);
+};
+
+/**
+ * Converts a parsed ARN into the shape replica planning groups.
+ *
+ * @param arn RDS resource ARN.
+ * @returns Target fields used to group replica chains.
+ */
+const replicaTargetFromArn = (arn: string): ReplicaTarget => {
+  const info = parseRdsArn(arn);
+  return {
+    arn: info.targetResource,
+    identifier: info.identifier,
+    region: info.region,
+    account: info.account,
+    type: info.type,
+  };
+};
+
+/**
+ * Describes replica fields for each tagged DB instance.
+ *
+ * Cluster ARNs are omitted. A DB ARN with no region is left undescribed so
+ * later processing still reports the missing region.
+ *
+ * @param arns Deduplicated RDS resource ARNs.
+ * @returns Replica fields keyed by DB instance ARN.
+ * @throws {Error} When `DescribeDBInstances` fails for a targeted DB instance.
+ */
+const describeReplicaRelations = async (arns: readonly string[]): Promise<Map<string, ReplicaRelation>> => {
+  const relations = new Map<string, ReplicaRelation>();
+  for (const arn of arns) {
+    const info = parseRdsArn(arn);
+    if (info.type !== 'db' || info.region === '') {
+      continue;
+    }
+    const rds = getRdsClient(info.region);
+    const response = await rds.send(
+      new DescribeDBInstancesCommand({ DBInstanceIdentifier: info.identifier }),
+    );
+    relations.set(arn, replicaRelationFromDescribe(response.DBInstances?.[0] ?? {}));
+  }
+  return relations;
 };
 
 /**
@@ -495,7 +542,7 @@ const describeTarget = async (
  * correctly.
  *
  * @param context Durable execution context.
- * @param targetResource Target RDS resource ARN after cluster-priority deduplication.
+ * @param targetResource Target RDS resource ARN after Aurora member collapse.
  * @param mode Requested operation mode.
  * @param waitSettings Validated interval and maximum wait for this resource.
  * @returns Final processing result, including a reason when a stop is skipped or deferred.
@@ -516,6 +563,8 @@ const processing = async (
   let iteration = 0;
   let elapsedWaitSeconds = 0;
   let stopRequest: StopRequest = STOP_REQUEST.NOT_SENT;
+  let signal: WaitLoopSignal = 'open';
+  let settledResult!: ProcessingResult;
 
   const toResult = (status: string, reason?: string): ProcessingResult => {
     const result: ProcessingResult = {
@@ -552,7 +601,9 @@ const processing = async (
         memberWriters: statusResult.memberWriters,
       });
       if (reason !== undefined) {
-        return toResult('skipped', reason);
+        settledResult = toResult('skipped', reason);
+        signal = 'settled';
+        continue;
       }
     }
 
@@ -569,7 +620,9 @@ const processing = async (
     });
 
     if (step.kind === 'finish') {
-      return toResult(step.status, step.reason);
+      settledResult = toResult(step.status, step.reason);
+      signal = 'settled';
+      continue;
     }
     // Step and wait names carry the iteration so each attempt stays unique across replays.
     if (step.kind === 'pause' && step.command === 'start' && target.type === 'db') {
@@ -601,21 +654,29 @@ const processing = async (
     }
 
     iteration += 1;
-  } while (true);
+  } while (shouldContinueWaitLoop(signal));
+
+  return settledResult;
 };
 
 /**
  * Scheduled Lambda handler that discovers tagged RDS resources in every enabled
  * region of the account (or only in `TARGET_REGIONS`), deduplicates Aurora
- * cluster members in favor of cluster-level control, applies start/stop actions
- * with per-ARN region RDS clients, and optionally posts progress/results to Slack.
+ * cluster members in favor of cluster-level control, groups tagged read-replica
+ * chains, applies start/stop actions with per-ARN region RDS clients, and
+ * optionally posts progress/results to Slack.
  *
  * Resource discovery lists the enabled regions with `DescribeRegions`, then
  * searches each region with its own `ResourceGroupsTaggingAPIClient`, because
  * the Resource Groups Tagging API returns only resources in the region of the
  * client. `TARGET_REGIONS` (a JSON array, default `[]`) narrows the search; an
- * empty array searches every enabled region. When both a cluster and its member
- * DB instances match the tag filter, only the cluster ARN is processed.
+ * empty array searches every enabled region. A tagged Aurora member is rewritten
+ * to its parent cluster from `DescribeDBInstances.DBClusterIdentifier`, and each
+ * cluster is processed once even when the cluster ARN itself was not tagged.
+ * When a tagged source and its tagged read replicas are all present in the
+ * searched regions of the same account, a stop processes the replicas first
+ * and a start waits until the source is available before starting replicas.
+ * A replica chain whose order cannot be established is skipped with a reason.
  * RDS API calls use the region embedded in each ARN.
  *
  * When `SLACK_SECRET_NAME` is set (by the CDK construct when `notification.slack.enable`
@@ -640,9 +701,12 @@ const processing = async (
  *
  * A stop of RDS Custom, Aurora Serverless v1, or an Aurora global database cluster
  * the stop API rejects is skipped with a reason and does not fail the run.
- * A stop that sees `backing-up` before stop is called is deferred to the next
- * stop schedule, with a reason, and does not fail the run. A start still waits
- * through `backing-up` and still runs those configurations.
+ * A start or stop of a read-replica chain is skipped with a reason when the
+ * source or a replica is not a tagged target, is in another account, is outside
+ * the searched regions, or the chain is circular. A stop that sees `backing-up`
+ * before stop is called is deferred to the next stop schedule, with a reason,
+ * and does not fail the run. A start still waits through `backing-up` and still
+ * runs those configurations.
  *
  * @param event Scheduler event payload containing tag filters and operation mode.
  * @param context Durable execution context from the durable execution SDK.
@@ -685,11 +749,7 @@ const runSchedule = async (event: ScheduleEvent, context: DurableContext) => {
   let slackClient: WebClient | undefined;
   let slackChannel: string | undefined;
   if (slackSecretName) {
-    const slackSecretValue = await secretFetcher.getSecretValue<SlackSecret>(slackSecretName);
-    // A binary secret has no token or channel. Fail before a durable step can record it.
-    if (slackSecretValue instanceof Uint8Array) {
-      throw new Error(`Slack secret ${slackSecretName} is binary`);
-    }
+    const slackSecretValue = await secretFetcher.getSecretValue<SlackSecret>(slackSecretName, { format: 'json' });
     // The name stays so an in-flight replay still matches. The secret read above is not a step result.
     await context.step('fetch-slack-secret', async () => undefined);
     slackClient = new WebClient(slackSecretValue.token, {
@@ -716,6 +776,16 @@ const runSchedule = async (event: ScheduleEvent, context: DurableContext) => {
     return deduplicateTargetResources(discoveredResources);
   });
 
+  const processUnits = await context.step('plan-replica-process-units', async () => {
+    const relations = await describeReplicaRelations(targetResources);
+    return planReplicaProcessUnits(
+      targetResources.map((arn) => replicaTargetFromArn(arn)),
+      relations,
+      searchRegions,
+      params.Mode,
+    );
+  });
+
   if (targetResources.length === 0) {
     return { processed: 0, results: [] };
   }
@@ -738,79 +808,107 @@ const runSchedule = async (event: ScheduleEvent, context: DurableContext) => {
   const completionConfig = mapCompletionConfig(MAP_COMPLETION.CONTINUE);
   const results = await context.map(
     'process-resources',
-    targetResources,
-    async (ctx: DurableContext, targetResource: string, index: number) => {
+    processUnits,
+    async (ctx: DurableContext, unit: ReplicaProcessUnit, index: number) => {
       return ctx.runInChildContext(`resource-${index}`, async (childCtx: DurableContext) => {
-        let result: ProcessingResult;
-        try {
-          result = await processing(childCtx, targetResource, params.Mode, resourceWait);
-        } catch (err: unknown) {
-          await reportResourceFailure(childCtx, err, targetResource, {
-            client: slackClient,
-            channel: slackChannel,
-            threadTs: slackParentMessageTs,
-            state: notifySlackOnWaitTimeout,
-            maxSeconds: resourceWait.maxSeconds,
-          });
-          throw err;
-        }
-        if (result.status === 'skipped' && result.reason === undefined) {
-          return result;
-        }
-        if (!slackClient || !slackChannel) {
-          return result;
-        }
-        const client = slackClient;
-        const channel = slackChannel;
-        if (result.reason !== undefined) {
-          const reason = result.reason;
-          const statusLabel = result.status === 'deferred' ? 'DEFERRED' : 'SKIPPED';
-          // A skipped or deferred stop is not a failure, so the thread uses a warning color.
-          await childCtx.step('post-slack-child-messages', async () => {
+        const unitResults: ProcessingResult[] = [];
+        const slackStepName = (identifier: string): string => {
+          if (unit.members.length === 1) {
+            return 'post-slack-child-messages';
+          }
+          return `post-slack-child-messages-${identifier}`;
+        };
+
+        for (const member of unit.members) {
+          const targetResource = member.arn;
+          let result: ProcessingResult;
+          if (member.skipReason !== undefined) {
+            const target = parseRdsArn(targetResource);
+            result = {
+              resource: targetResource,
+              status: 'skipped',
+              account: target.account,
+              region: target.region,
+              identifier: target.identifier,
+              type: target.type,
+              reason: member.skipReason,
+            };
+          } else {
+            try {
+              result = await processing(childCtx, targetResource, params.Mode, resourceWait);
+            } catch (err: unknown) {
+              await reportResourceFailure(childCtx, err, targetResource, {
+                client: slackClient,
+                channel: slackChannel,
+                threadTs: slackParentMessageTs,
+                state: notifySlackOnWaitTimeout,
+                maxSeconds: resourceWait.maxSeconds,
+              });
+              throw err;
+            }
+          }
+          if (result.status === 'skipped' && result.reason === undefined) {
+            unitResults.push(result);
+            continue;
+          }
+          if (!slackClient || !slackChannel) {
+            unitResults.push(result);
+            continue;
+          }
+          const client = slackClient;
+          const channel = slackChannel;
+          if (result.reason !== undefined) {
+            const reason = result.reason;
+            const statusLabel = result.status === 'deferred' ? 'DEFERRED' : 'SKIPPED';
+            // A skipped or deferred stop is not a failure, so the thread uses a warning color.
+            await childCtx.step(slackStepName(result.identifier), async () => {
+              await client.chat.postMessage({
+                channel,
+                thread_ts: slackParentMessageTs,
+                attachments: [
+                  {
+                    color: '#ecb22e',
+                    pretext: reason,
+                    fields: [
+                      { title: 'Account', value: result.account, short: true },
+                      { title: 'Region', value: result.region, short: true },
+                      { title: 'Type', value: result.type, short: true },
+                      { title: 'Identifier', value: result.identifier, short: true },
+                      { title: 'Status', value: statusLabel, short: true },
+                      { title: 'Reason', value: reason, short: false },
+                    ],
+                  },
+                ],
+              });
+            });
+            unitResults.push(result);
+            continue;
+          }
+          await childCtx.step(slackStepName(result.identifier), async () => {
+            const display = getStateDisplay(result.status);
+
             await client.chat.postMessage({
               channel,
               thread_ts: slackParentMessageTs,
               attachments: [
                 {
-                  color: '#ecb22e',
-                  pretext: reason,
+                  color: '#36a64f',
+                  pretext: `${display?.emoji} The status of the RDS ${result.type}`
+                    + ` changed to ${display?.name} due to the schedule.`,
                   fields: [
                     { title: 'Account', value: result.account, short: true },
                     { title: 'Region', value: result.region, short: true },
                     { title: 'Type', value: result.type, short: true },
                     { title: 'Identifier', value: result.identifier, short: true },
-                    { title: 'Status', value: statusLabel, short: true },
-                    { title: 'Reason', value: reason, short: false },
+                    { title: 'Status', value: (display?.name ?? 'Unknown'), short: true },
                   ],
                 },
               ],
             });
           });
-          return result;
+          unitResults.push(result);
         }
-        await childCtx.step('post-slack-child-messages', async () => {
-          const display = getStateDisplay(result.status);
-
-          await client.chat.postMessage({
-            channel,
-            thread_ts: slackParentMessageTs,
-            attachments: [
-              {
-                color: '#36a64f',
-                pretext: `${display?.emoji} The status of the RDS ${result.type}`
-                  + ` changed to ${display?.name} due to the schedule.`,
-                fields: [
-                  { title: 'Account', value: result.account, short: true },
-                  { title: 'Region', value: result.region, short: true },
-                  { title: 'Type', value: result.type, short: true },
-                  { title: 'Identifier', value: result.identifier, short: true },
-                  { title: 'Status', value: (display?.name ?? 'Unknown'), short: true },
-                ],
-              },
-            ],
-          });
-        });
-        return result;
+        return unitResults;
       });
     },
     {
@@ -820,7 +918,7 @@ const runSchedule = async (event: ScheduleEvent, context: DurableContext) => {
   );
 
   const outcomes = mapItemOutcomes(
-    targetResources.map((arn) => parseRdsArn(arn).identifier),
+    processUnits.map((unit) => unit.members.map((member) => parseRdsArn(member.arn).identifier).join(', ')),
     results.all.map((item) => ({
       index: item.index,
       state: MAP_ITEM_STATE[item.status],
@@ -829,14 +927,17 @@ const runSchedule = async (event: ScheduleEvent, context: DurableContext) => {
   if (hasMapFailure(outcomes)) {
     context.logger.error('resource failures', {
       resources: results.failed().map((item) => ({
-        name: parseRdsArn(targetResources[item.index]).identifier,
+        name: processUnits[item.index].members.map((member) => parseRdsArn(member.arn).identifier).join(', '),
         message: item.error.message,
       })),
     });
     throw new Error(mapFailureMessage(outcomes));
   }
 
-  return { processed: results.totalCount, results: results.getResults() };
+  return {
+    processed: processUnits.reduce((count, unit) => count + unit.members.length, 0),
+    results: results.getResults().flat(),
+  };
 };
 
 /**

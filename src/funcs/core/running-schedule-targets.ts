@@ -1,9 +1,10 @@
 /**
- * Pure helpers for parsing RDS ARNs and deduplicating discovered targets.
+ * Pure helpers for parsing RDS ARNs and collapsing Aurora member instances
+ * onto cluster-level start/stop targets.
  *
- * Used by the running schedule Lambda to prefer cluster-level start/stop over
- * Aurora member DB instance operations when both resource types are returned
- * by tag-based discovery.
+ * Used by the running schedule Lambda so a tagged member is controlled through
+ * its parent cluster even when the cluster ARN itself was not returned by
+ * tag-based discovery.
  */
 
 /**
@@ -43,72 +44,60 @@ export const parseRdsArn = (arn: string): TargetInfo => {
 };
 
 /**
- * Builds a region-scoped key for an RDS cluster identifier.
+ * Builds the parent cluster ARN for a tagged member DB instance.
  *
- * @param region AWS region of the cluster.
- * @param clusterIdentifier RDS cluster identifier.
- * @returns Composite key used for cluster membership checks.
- */
-export const buildClusterKey = (region: string, clusterIdentifier: string): string =>
-  `${region}:${clusterIdentifier}`;
-
-/**
- * Collects region-scoped cluster keys from a list of RDS ARNs.
+ * The partition, region, and account come from the member ARN so a rewritten
+ * target stays in the same account and region as the discovered instance.
  *
- * @param arns RDS resource ARNs returned by resource discovery.
- * @returns Set of cluster keys for cluster-type ARNs.
+ * @param memberArn Full ARN of the cluster member DB instance.
+ * @param clusterIdentifier `DBClusterIdentifier` from DescribeDBInstances.
+ * @returns Cluster ARN used for start/stop.
  */
-export const collectClusterKeysFromArns = (arns: readonly string[]): Set<string> => {
-  const keys = new Set<string>();
-  for (const arn of arns) {
-    const info = parseRdsArn(arn);
-    if (info.type === 'cluster') {
-      keys.add(buildClusterKey(info.region, info.identifier));
-    }
-  }
-  return keys;
+export const buildClusterArnFromMember = (memberArn: string, clusterIdentifier: string): string => {
+  const parts = memberArn.split(':');
+  return `arn:${parts[1] ?? ''}:rds:${parts[3] ?? ''}:${parts[4] ?? ''}:cluster:${clusterIdentifier}`;
 };
 
 /**
- * Returns whether a DB instance should be excluded because its parent cluster
- * is already targeted (cluster-priority deduplication).
+ * Rewrites discovered RDS ARNs so Aurora member DB instances become their
+ * parent cluster, and emits each cluster only once.
  *
- * @param region AWS region of the DB instance.
- * @param dbClusterIdentifier Parent cluster identifier from DescribeDBInstances, if any.
- * @param clusterKeys Region-scoped cluster keys already present in the target list.
- * @returns `true` when the DB instance should be skipped in favor of cluster-level control.
- */
-export const shouldExcludeClusterMemberDb = (
-  region: string,
-  dbClusterIdentifier: string | undefined,
-  clusterKeys: ReadonlySet<string>,
-): boolean => {
-  if (clusterKeys.size === 0 || dbClusterIdentifier == null || dbClusterIdentifier === '') {
-    return false;
-  }
-  return clusterKeys.has(buildClusterKey(region, dbClusterIdentifier));
-};
-
-/**
- * Filters discovered RDS ARNs so cluster member DB instances are excluded when
- * their parent cluster is also in the list.
+ * A standalone DB instance stays as discovered. When the cluster ARN is
+ * already in the list, member instances of that cluster are dropped.
  *
  * @param arns RDS resource ARNs returned by resource discovery.
  * @param dbClusterIdentifiers Map of DB instance ARN to parent cluster identifier.
- * @param clusterKeys Region-scoped cluster keys already present in the target list.
  * @returns ARNs to process, preferring cluster-level operations over member instances.
  */
-export const filterClusterMemberDbs = (
+export const collapseClusterMemberDbs = (
   arns: readonly string[],
   dbClusterIdentifiers: ReadonlyMap<string, string | undefined>,
-  clusterKeys: ReadonlySet<string>,
 ): string[] => {
-  return arns.filter((arn) => {
+  const collapsed: string[] = [];
+  const seenClusters = new Set<string>();
+
+  for (const arn of arns) {
     const info = parseRdsArn(arn);
     if (info.type === 'cluster') {
-      return true;
+      if (!seenClusters.has(arn)) {
+        seenClusters.add(arn);
+        collapsed.push(arn);
+      }
+      continue;
     }
-    const dbClusterIdentifier = dbClusterIdentifiers.get(arn);
-    return !shouldExcludeClusterMemberDb(info.region, dbClusterIdentifier, clusterKeys);
-  });
+
+    const clusterIdentifier = dbClusterIdentifiers.get(arn);
+    if (clusterIdentifier == null || clusterIdentifier === '') {
+      collapsed.push(arn);
+      continue;
+    }
+
+    const clusterArn = buildClusterArnFromMember(arn, clusterIdentifier);
+    if (!seenClusters.has(clusterArn)) {
+      seenClusters.add(clusterArn);
+      collapsed.push(clusterArn);
+    }
+  }
+
+  return collapsed;
 };

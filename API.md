@@ -11,8 +11,11 @@ CDK construct that provisions a durable Lambda workflow and EventBridge schedule
 The Lambda lists the regions enabled for the account and searches each one
 with the Resource Groups Tagging API, following each page until the last.
 `targetRegions` limits that search. Aurora cluster member instances are
-deduplicated when the parent cluster is also tagged, and each remaining
-resource is controlled in the region encoded in its ARN.
+rewritten to their parent cluster from DescribeDBInstances, and each
+remaining resource is controlled in the region encoded in its ARN. A tagged source
+and its tagged read replicas are stopped from the replicas first, and
+started from the source first. A replica chain whose order cannot be
+established is skipped with a reason.
 
 A resource is checked until it reaches a stable state or its wait limit.
 A stop that finds `backing-up` before calling stop is deferred to the next
@@ -28,7 +31,8 @@ When Slack is enabled, the Lambda posts progress, results, skip and defer
 reasons, and, by default, a timeout message. Otherwise Secrets Manager
 lookup, Slack API calls, and related IAM grants are skipped. When
 `failureDetection.enabled` is `true`, CloudWatch alarms watch the Lambda
-and the handler's failure logs.
+and the handler's failure logs. When `saturationDetection.enabled` is `true`,
+Duration alarms watch invocations that are not paused on a durable wait.
 
 #### Initializers <a name="Initializers" id="rds-database-running-scheduler.RDSDatabaseRunningScheduler.Initializer"></a>
 
@@ -190,8 +194,9 @@ Undefined unless `failureDetection.enabled` is `true`.
 
 CDK stack that provisions scheduled start/stop control for tagged RDS resources in the enabled regions of the deployment account, or only in `targetRegions`.
 
-Delegates resource discovery, cluster-priority deduplication, start/stop
-execution, per-resource wait limits, and optional Slack notifications to
+Delegates resource discovery, Aurora member-to-cluster collapse, read-replica
+ordering, start/stop execution, per-resource wait limits, optional Slack
+notifications, and optional failure and saturation detection to
 {@link RDSDatabaseRunningScheduler}.
 
 #### Initializers <a name="Initializers" id="rds-database-running-scheduler.RDSDatabaseRunningScheduleStack.Initializer"></a>
@@ -1186,6 +1191,57 @@ Set `slack.enable` to {@link SlackNotificationEnable.ENABLED} to send messages.
 
 ---
 
+### RDSDatabaseRunningSchedulerFailureDetectionProps <a name="RDSDatabaseRunningSchedulerFailureDetectionProps" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps"></a>
+
+Opt-in failure detection for the scheduler Lambda.
+
+Alarms are created only when `enabled` is `true`. `alarmTopic` is an existing
+SNS topic. The construct never creates a topic.
+
+#### Initializer <a name="Initializer" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps.Initializer"></a>
+
+```typescript
+import { RDSDatabaseRunningSchedulerFailureDetectionProps } from 'rds-database-running-scheduler'
+
+const rDSDatabaseRunningSchedulerFailureDetectionProps: RDSDatabaseRunningSchedulerFailureDetectionProps = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps.property.alarmTopic">alarmTopic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | Existing SNS topic notified when a failure alarm enters ALARM. |
+| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps.property.enabled">enabled</a></code> | <code>boolean</code> | When true, creates failure alarms and log-based metrics. |
+
+---
+
+##### `alarmTopic`<sup>Optional</sup> <a name="alarmTopic" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps.property.alarmTopic"></a>
+
+```typescript
+public readonly alarmTopic: ITopic;
+```
+
+- *Type:* aws-cdk-lib.aws_sns.ITopic
+
+Existing SNS topic notified when a failure alarm enters ALARM.
+
+Omit it to create the alarms without notification actions.
+
+---
+
+##### `enabled`<sup>Optional</sup> <a name="enabled" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps.property.enabled"></a>
+
+```typescript
+public readonly enabled: boolean;
+```
+
+- *Type:* boolean
+- *Default:* false
+
+When true, creates failure alarms and log-based metrics.
+
+---
+
 ### RDSDatabaseRunningSchedulerProps <a name="RDSDatabaseRunningSchedulerProps" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps"></a>
 
 Properties for the RDS database running scheduler construct.
@@ -1204,9 +1260,10 @@ const rDSDatabaseRunningSchedulerProps: RDSDatabaseRunningSchedulerProps = { ...
 | --- | --- | --- |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.targetResource">targetResource</a></code> | <code><a href="#rds-database-running-scheduler.TargetResource">TargetResource</a></code> | Tag filter to select RDS instances and clusters. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.enableScheduling">enableScheduling</a></code> | <code><a href="#rds-database-running-scheduler.SchedulingEnable">SchedulingEnable</a></code> | Enables or disables both start and stop schedules. |
-| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.failureDetection">failureDetection</a></code> | <code>lambda-failure-detector.LambdaFailureDetection</code> | Opt-in CloudWatch failure detection for the scheduler Lambda. |
+| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.failureDetection">failureDetection</a></code> | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps">RDSDatabaseRunningSchedulerFailureDetectionProps</a></code> | Opt-in CloudWatch failure detection for the scheduler Lambda. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.notification">notification</a></code> | <code><a href="#rds-database-running-scheduler.Notification">Notification</a></code> | Optional notification channels. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.resourceWait">resourceWait</a></code> | <code><a href="#rds-database-running-scheduler.ResourceWait">ResourceWait</a></code> | Optional per-resource wait settings. |
+| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.saturationDetection">saturationDetection</a></code> | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps">RDSDatabaseRunningSchedulerSaturationDetectionProps</a></code> | Opt-in CloudWatch saturation detection for the scheduler Lambda. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.startSchedule">startSchedule</a></code> | <code><a href="#rds-database-running-scheduler.Schedule">Schedule</a></code> | Optional override for start schedule cron configuration. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.stopSchedule">stopSchedule</a></code> | <code><a href="#rds-database-running-scheduler.Schedule">Schedule</a></code> | Optional override for stop schedule cron configuration. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.targetRegions">targetRegions</a></code> | <code>string[]</code> | Regions searched for tagged RDS instances and clusters. |
@@ -1241,10 +1298,10 @@ Enables or disables both start and stop schedules.
 ##### `failureDetection`<sup>Optional</sup> <a name="failureDetection" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.failureDetection"></a>
 
 ```typescript
-public readonly failureDetection: LambdaFailureDetection;
+public readonly failureDetection: RDSDatabaseRunningSchedulerFailureDetectionProps;
 ```
 
-- *Type:* lambda-failure-detector.LambdaFailureDetection
+- *Type:* <a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps">RDSDatabaseRunningSchedulerFailureDetectionProps</a>
 - *Default:* no failure detection resources are created
 
 Opt-in CloudWatch failure detection for the scheduler Lambda.
@@ -1288,6 +1345,27 @@ Defaults to a 60-second interval and a 1800-second maximum.
 
 ---
 
+##### `saturationDetection`<sup>Optional</sup> <a name="saturationDetection" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.saturationDetection"></a>
+
+```typescript
+public readonly saturationDetection: RDSDatabaseRunningSchedulerSaturationDetectionProps;
+```
+
+- *Type:* <a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps">RDSDatabaseRunningSchedulerSaturationDetectionProps</a>
+- *Default:* no saturation detection resources are created
+
+Opt-in CloudWatch saturation detection for the scheduler Lambda.
+
+Alarms are created only when `saturationDetection.enabled` is `true`. They watch
+p95 and p99 Duration of each invocation that is not paused on a durable wait.
+The durable `executionTimeout` is not measured. The p95 threshold is 80% of the
+15-minute function timeout, and the p99 threshold is 90% of that timeout.
+Set `alarmTopic` to attach an existing SNS topic to both alarms. The construct
+never creates an SNS topic, and without `alarmTopic` the alarms have no
+notification actions.
+
+---
+
 ##### `startSchedule`<sup>Optional</sup> <a name="startSchedule" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerProps.property.startSchedule"></a>
 
 ```typescript
@@ -1328,6 +1406,57 @@ must not be empty and must not contain blank or duplicate names.
 
 ---
 
+### RDSDatabaseRunningSchedulerSaturationDetectionProps <a name="RDSDatabaseRunningSchedulerSaturationDetectionProps" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps"></a>
+
+Opt-in saturation detection for the scheduler Lambda.
+
+Alarms are created only when `enabled` is `true`. `alarmTopic` is an existing
+SNS topic. The construct never creates a topic.
+
+#### Initializer <a name="Initializer" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps.Initializer"></a>
+
+```typescript
+import { RDSDatabaseRunningSchedulerSaturationDetectionProps } from 'rds-database-running-scheduler'
+
+const rDSDatabaseRunningSchedulerSaturationDetectionProps: RDSDatabaseRunningSchedulerSaturationDetectionProps = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps.property.alarmTopic">alarmTopic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | Existing SNS topic notified when a saturation alarm enters ALARM. |
+| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps.property.enabled">enabled</a></code> | <code>boolean</code> | When true, creates Duration alarms that fire as an invocation nears the function timeout. |
+
+---
+
+##### `alarmTopic`<sup>Optional</sup> <a name="alarmTopic" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps.property.alarmTopic"></a>
+
+```typescript
+public readonly alarmTopic: ITopic;
+```
+
+- *Type:* aws-cdk-lib.aws_sns.ITopic
+
+Existing SNS topic notified when a saturation alarm enters ALARM.
+
+Omit it to create the alarms without notification actions.
+
+---
+
+##### `enabled`<sup>Optional</sup> <a name="enabled" id="rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps.property.enabled"></a>
+
+```typescript
+public readonly enabled: boolean;
+```
+
+- *Type:* boolean
+- *Default:* false
+
+When true, creates Duration alarms that fire as an invocation nears the function timeout.
+
+---
+
 ### RDSDatabaseRunningScheduleStackProps <a name="RDSDatabaseRunningScheduleStackProps" id="rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps"></a>
 
 Properties for the RDS database running schedule stack.
@@ -1349,9 +1478,10 @@ const rDSDatabaseRunningScheduleStackProps: RDSDatabaseRunningScheduleStackProps
 | --- | --- | --- |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.targetResource">targetResource</a></code> | <code><a href="#rds-database-running-scheduler.TargetResource">TargetResource</a></code> | Tag filter to select RDS instances and clusters. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.enableScheduling">enableScheduling</a></code> | <code><a href="#rds-database-running-scheduler.SchedulingEnable">SchedulingEnable</a></code> | Enables or disables both start and stop schedules. |
-| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.failureDetection">failureDetection</a></code> | <code>lambda-failure-detector.LambdaFailureDetection</code> | Opt-in CloudWatch failure detection for the scheduler Lambda. |
+| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.failureDetection">failureDetection</a></code> | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps">RDSDatabaseRunningSchedulerFailureDetectionProps</a></code> | Opt-in CloudWatch failure detection for the scheduler Lambda. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.notification">notification</a></code> | <code><a href="#rds-database-running-scheduler.Notification">Notification</a></code> | Optional notification channels. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.resourceWait">resourceWait</a></code> | <code><a href="#rds-database-running-scheduler.ResourceWait">ResourceWait</a></code> | Optional per-resource wait settings. |
+| <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.saturationDetection">saturationDetection</a></code> | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps">RDSDatabaseRunningSchedulerSaturationDetectionProps</a></code> | Opt-in CloudWatch saturation detection for the scheduler Lambda. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.startSchedule">startSchedule</a></code> | <code><a href="#rds-database-running-scheduler.Schedule">Schedule</a></code> | Optional override for start schedule cron configuration. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.stopSchedule">stopSchedule</a></code> | <code><a href="#rds-database-running-scheduler.Schedule">Schedule</a></code> | Optional override for stop schedule cron configuration. |
 | <code><a href="#rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.targetRegions">targetRegions</a></code> | <code>string[]</code> | Regions searched for tagged RDS instances and clusters. |
@@ -1398,10 +1528,10 @@ Enables or disables both start and stop schedules.
 ##### `failureDetection`<sup>Optional</sup> <a name="failureDetection" id="rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.failureDetection"></a>
 
 ```typescript
-public readonly failureDetection: LambdaFailureDetection;
+public readonly failureDetection: RDSDatabaseRunningSchedulerFailureDetectionProps;
 ```
 
-- *Type:* lambda-failure-detector.LambdaFailureDetection
+- *Type:* <a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerFailureDetectionProps">RDSDatabaseRunningSchedulerFailureDetectionProps</a>
 - *Default:* no failure detection resources are created
 
 Opt-in CloudWatch failure detection for the scheduler Lambda.
@@ -1442,6 +1572,27 @@ public readonly resourceWait: ResourceWait;
 Optional per-resource wait settings.
 
 Defaults to a 60-second interval and a 1800-second maximum.
+
+---
+
+##### `saturationDetection`<sup>Optional</sup> <a name="saturationDetection" id="rds-database-running-scheduler.RDSDatabaseRunningScheduleStackProps.property.saturationDetection"></a>
+
+```typescript
+public readonly saturationDetection: RDSDatabaseRunningSchedulerSaturationDetectionProps;
+```
+
+- *Type:* <a href="#rds-database-running-scheduler.RDSDatabaseRunningSchedulerSaturationDetectionProps">RDSDatabaseRunningSchedulerSaturationDetectionProps</a>
+- *Default:* no saturation detection resources are created
+
+Opt-in CloudWatch saturation detection for the scheduler Lambda.
+
+Alarms are created only when `saturationDetection.enabled` is `true`. They watch
+p95 and p99 Duration of each invocation that is not paused on a durable wait.
+The durable `executionTimeout` is not measured. The p95 threshold is 80% of the
+15-minute function timeout, and the p99 threshold is 90% of that timeout.
+Set `alarmTopic` to attach an existing SNS topic to both alarms. The construct
+never creates an SNS topic, and without `alarmTopic` the alarms have no
+notification actions.
 
 ---
 

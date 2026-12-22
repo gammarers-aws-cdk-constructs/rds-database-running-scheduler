@@ -77,153 +77,6 @@ exports[`enabled with an alarm topic Should match snapshot 1`] = `
     },
   },
   "Resources": {
-    "RDSDatabaseRunningSchedulerFailureDetectorLambdaErrorsAlarmEC7DB0F7": {
-      "Properties": {
-        "AlarmActions": [
-          "arn:aws:sns:ap-northeast-1:123456789012:alarm-topic",
-        ],
-        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
-        "Dimensions": [
-          {
-            "Name": "FunctionName",
-            "Value": {
-              "Ref": "RDSDatabaseRunningSchedulerRunningScheduleFunctionAE0B70F3",
-            },
-          },
-        ],
-        "EvaluationPeriods": 1,
-        "MetricName": "Errors",
-        "Namespace": "AWS/Lambda",
-        "Period": 300,
-        "Statistic": "Sum",
-        "Threshold": 1,
-        "TreatMissingData": "notBreaching",
-      },
-      "Type": "AWS::CloudWatch::Alarm",
-    },
-    "RDSDatabaseRunningSchedulerFailureDetectorLambdaThrottlesAlarm8A413219": {
-      "Properties": {
-        "AlarmActions": [
-          "arn:aws:sns:ap-northeast-1:123456789012:alarm-topic",
-        ],
-        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
-        "Dimensions": [
-          {
-            "Name": "FunctionName",
-            "Value": {
-              "Ref": "RDSDatabaseRunningSchedulerRunningScheduleFunctionAE0B70F3",
-            },
-          },
-        ],
-        "EvaluationPeriods": 1,
-        "MetricName": "Throttles",
-        "Namespace": "AWS/Lambda",
-        "Period": 300,
-        "Statistic": "Sum",
-        "Threshold": 1,
-        "TreatMissingData": "notBreaching",
-      },
-      "Type": "AWS::CloudWatch::Alarm",
-    },
-    "RDSDatabaseRunningSchedulerFailureDetectorResourceStatusUnexpectedAlarm145CB659": {
-      "Properties": {
-        "AlarmActions": [
-          "arn:aws:sns:ap-northeast-1:123456789012:alarm-topic",
-        ],
-        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
-        "EvaluationPeriods": 1,
-        "MetricName": "ResourceStatusUnexpected",
-        "Namespace": "RDSDatabaseRunningScheduler",
-        "Period": 300,
-        "Statistic": "Sum",
-        "Threshold": 1,
-        "TreatMissingData": "notBreaching",
-      },
-      "Type": "AWS::CloudWatch::Alarm",
-    },
-    "RDSDatabaseRunningSchedulerFailureDetectorResourceStatusUnexpectedMetricD1740168": {
-      "Properties": {
-        "FilterPattern": ""ResourceStatusUnexpected"",
-        "LogGroupName": {
-          "Ref": "RDSDatabaseRunningSchedulerRunningScheduleFunctionLogGroup1F20E46F",
-        },
-        "MetricTransformations": [
-          {
-            "DefaultValue": 0,
-            "MetricName": "ResourceStatusUnexpected",
-            "MetricNamespace": "RDSDatabaseRunningScheduler",
-            "MetricValue": "1",
-          },
-        ],
-      },
-      "Type": "AWS::Logs::MetricFilter",
-    },
-    "RDSDatabaseRunningSchedulerFailureDetectorResourceWaitTimedOutAlarm0DECC0A4": {
-      "Properties": {
-        "AlarmActions": [
-          "arn:aws:sns:ap-northeast-1:123456789012:alarm-topic",
-        ],
-        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
-        "EvaluationPeriods": 1,
-        "MetricName": "ResourceWaitTimedOut",
-        "Namespace": "RDSDatabaseRunningScheduler",
-        "Period": 300,
-        "Statistic": "Sum",
-        "Threshold": 1,
-        "TreatMissingData": "notBreaching",
-      },
-      "Type": "AWS::CloudWatch::Alarm",
-    },
-    "RDSDatabaseRunningSchedulerFailureDetectorResourceWaitTimedOutMetric192EFA91": {
-      "Properties": {
-        "FilterPattern": ""ResourceWaitTimedOut"",
-        "LogGroupName": {
-          "Ref": "RDSDatabaseRunningSchedulerRunningScheduleFunctionLogGroup1F20E46F",
-        },
-        "MetricTransformations": [
-          {
-            "DefaultValue": 0,
-            "MetricName": "ResourceWaitTimedOut",
-            "MetricNamespace": "RDSDatabaseRunningScheduler",
-            "MetricValue": "1",
-          },
-        ],
-      },
-      "Type": "AWS::Logs::MetricFilter",
-    },
-    "RDSDatabaseRunningSchedulerFailureDetectorScheduleExecutionFailedAlarm07A28F3D": {
-      "Properties": {
-        "AlarmActions": [
-          "arn:aws:sns:ap-northeast-1:123456789012:alarm-topic",
-        ],
-        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
-        "EvaluationPeriods": 1,
-        "MetricName": "ScheduleExecutionFailed",
-        "Namespace": "RDSDatabaseRunningScheduler",
-        "Period": 300,
-        "Statistic": "Sum",
-        "Threshold": 1,
-        "TreatMissingData": "notBreaching",
-      },
-      "Type": "AWS::CloudWatch::Alarm",
-    },
-    "RDSDatabaseRunningSchedulerFailureDetectorScheduleExecutionFailedMetric58F4A995": {
-      "Properties": {
-        "FilterPattern": ""ScheduleExecutionFailed"",
-        "LogGroupName": {
-          "Ref": "RDSDatabaseRunningSchedulerRunningScheduleFunctionLogGroup1F20E46F",
-        },
-        "MetricTransformations": [
-          {
-            "DefaultValue": 0,
-            "MetricName": "ScheduleExecutionFailed",
-            "MetricNamespace": "RDSDatabaseRunningScheduler",
-            "MetricValue": "1",
-          },
-        ],
-      },
-      "Type": "AWS::Logs::MetricFilter",
-    },
     "RDSDatabaseRunningSchedulerRunningScheduleFunctionAE0B70F3": {
       "DependsOn": [
         "RDSDatabaseRunningSchedulerRunningScheduleFunctionRoleDefaultPolicy5EC9C3E8",
@@ -237,7 +90,7 @@ exports[`enabled with an alarm topic Should match snapshot 1`] = `
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "18fbd95b40f01ede6b81fb9db19536d2931d59a1e11765a3d500fee3c45d7b2c.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "A function to run the scheduled RDS Database or Cluster.",
         "DurableConfig": {
@@ -302,7 +155,7 @@ exports[`enabled with an alarm topic Should match snapshot 1`] = `
         },
         "FunctionVersion": {
           "Fn::GetAtt": [
-            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9617af59895a5c42452599d90fc0f2de44d",
+            "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F961d1c77c35a3d40dfc21cdab9c5e7f7aac",
             "Version",
           ],
         },
@@ -310,7 +163,7 @@ exports[`enabled with an alarm topic Should match snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Alias",
     },
-    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F9617af59895a5c42452599d90fc0f2de44d": {
+    "RDSDatabaseRunningSchedulerRunningScheduleFunctionCurrentVersion1310F961d1c77c35a3d40dfc21cdab9c5e7f7aac": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },
@@ -553,6 +406,54 @@ exports[`enabled with an alarm topic Should match snapshot 1`] = `
         },
       },
       "Type": "AWS::Scheduler::Schedule",
+    },
+    "RDSDatabaseRunningSchedulerSaturationDetectionDurationP95420D6E89": {
+      "Properties": {
+        "AlarmActions": [
+          "arn:aws:sns:ap-northeast-1:123456789012:alarm-topic",
+        ],
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "Dimensions": [
+          {
+            "Name": "FunctionName",
+            "Value": {
+              "Ref": "RDSDatabaseRunningSchedulerRunningScheduleFunctionAE0B70F3",
+            },
+          },
+        ],
+        "EvaluationPeriods": 1,
+        "ExtendedStatistic": "p95",
+        "MetricName": "Duration",
+        "Namespace": "AWS/Lambda",
+        "Period": 300,
+        "Threshold": 720000,
+        "TreatMissingData": "notBreaching",
+      },
+      "Type": "AWS::CloudWatch::Alarm",
+    },
+    "RDSDatabaseRunningSchedulerSaturationDetectionDurationP9986D97973": {
+      "Properties": {
+        "AlarmActions": [
+          "arn:aws:sns:ap-northeast-1:123456789012:alarm-topic",
+        ],
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "Dimensions": [
+          {
+            "Name": "FunctionName",
+            "Value": {
+              "Ref": "RDSDatabaseRunningSchedulerRunningScheduleFunctionAE0B70F3",
+            },
+          },
+        ],
+        "EvaluationPeriods": 1,
+        "ExtendedStatistic": "p99",
+        "MetricName": "Duration",
+        "Namespace": "AWS/Lambda",
+        "Period": 300,
+        "Threshold": 810000,
+        "TreatMissingData": "notBreaching",
+      },
+      "Type": "AWS::CloudWatch::Alarm",
     },
     "SchedulerRoleForTarget52e03eB10A98F4": {
       "Properties": {

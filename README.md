@@ -13,22 +13,24 @@ This AWS CDK construct controls the start and stop of RDS DB instances and Auror
 
 - **Tag-based targeting**: Start and stop RDS DB instances and Aurora clusters that match a given tag key and values.
 - **Multi-region discovery**: Searches every region enabled for the account, one region at a time, for tagged RDS resources. Set `targetRegions` to search only the regions you list.
-- **Cluster-priority deduplication**: When tag discovery returns both an Aurora cluster and its member DB instances, only the cluster is processed to avoid conflicting start/stop operations.
+- **Cluster-priority deduplication**: A tagged Aurora member DB instance is controlled through its parent cluster, even when tag discovery returned only the member. Each cluster is processed once.
+- **Read replica order**: When a tagged source and its tagged read replicas are all discovered in the searched regions of the same account, a stop processes the replicas first and a start waits until the source is available before starting the replicas. A chain whose order cannot be established is skipped with a reason.
 - **Cross-region control**: Each resource is started and stopped in the region it lives in, even when that is not the stack's region.
 - **EventBridge Scheduler**: Cron-based start and stop schedules with configurable timezone, time, and weekdays.
 - **Lambda with Durable Execution**: A single durable run discovers resources by tag, starts or stops them, and waits until they reach the desired state or the per-resource wait limit.
 - **Configurable wait**: Set `resourceWait.intervalSeconds` and `resourceWait.maxSeconds` to control how often each resource is checked and how long the function waits before timing out. Defaults are 60 seconds and 1800 seconds.
 - **Optional Slack notifications**: Set `notification.slack.enable` to `SlackNotificationEnable.ENABLED` and provide `secretName` to post schedule progress and per-resource results to Slack via Secrets Manager. Leave `enable` unset (default `SlackNotificationEnable.DISABLED`), set it to `DISABLED`, or omit `notification.slack` to skip secret lookup, Slack API calls, and related IAM grants. When Slack is enabled, a timeout posts a message unless `notification.slack.notifyOnWaitTimeout` is `WaitTimeoutNotification.DISABLED`.
 - **Opt-in failure detection**: Set `failureDetection.enabled` to `true` to create CloudWatch alarms for the Lambda `Errors` and `Throttles` metrics and for the handler's failure logs (wait timeout, unexpected status, failed execution). Pass an existing SNS topic as `failureDetection.alarmTopic` to be notified. Nothing is created by default, and the construct never creates an SNS topic.
+- **Opt-in saturation detection**: Set `saturationDetection.enabled` to `true` to create CloudWatch alarms when p95 or p99 Duration of an invocation nears the 15-minute function timeout. Pass an existing SNS topic as `saturationDetection.alarmTopic` to be notified. Nothing is created by default, and the construct never creates an SNS topic.
 - **Stop skips unsupported configurations**: A stop leaves RDS Custom, Aurora Serverless v1, and Aurora global database clusters that are not the only cluster in that global database running. The execution result and Slack include the reason. A start still runs them.
 - **Backup defers a stop**: A stop that finds `backing-up` before calling stop waits for the next stop schedule instead of timing out. The result and Slack include the reason. A start still waits through `backing-up`.
 - **Supported resources**: RDS DB instances and RDS Aurora clusters.
 
 ## How it works
 
-EventBridge Scheduler runs a start cron and a stop cron. Each one invokes a durable Lambda function. A failed invocation is retried at most twice, and only while the original event is less than 2 hours old. That window matches the durable execution timeout. One invocation times out after 15 minutes, and the execution history is kept for 1 day. The invocation timeout, the execution timeout, and the history retention are not configurable via props today. On the default schedule the retry window ends before the opposite cron, so a failed stop is not run again after the next start.
+EventBridge Scheduler runs a start cron and a stop cron. Each one invokes the published `live` alias of a durable Lambda function. A failed invocation is retried at most twice, and only while the original event is less than 2 hours old. That window matches the durable execution timeout. One invocation times out after 15 minutes, and the execution history is kept for 1 day. The invocation timeout, the execution timeout, and the history retention are not configurable via props today. On the default schedule the retry window ends before the opposite cron, so a failed stop is not run again after the next start.
 
-The function lists the regions enabled for the account and searches each one with the Resource Groups Tagging API for RDS DB instances and Aurora clusters that match `targetResource`. The Tagging API returns only the resources of the region it is called in, so each region is searched separately. Each `GetResources` call returns at most 100 matches, and the function follows `PaginationToken` until the last page before it deduplicates. When `targetRegions` is set, only those regions are searched. When both a cluster and its member instances match, only the cluster is controlled. Each remaining resource is started or stopped in the region taken from its ARN.
+The function lists the regions enabled for the account and searches each one with the Resource Groups Tagging API for RDS DB instances and Aurora clusters that match `targetResource`. The Tagging API returns only the resources of the region it is called in, so each region is searched separately. Each `GetResources` call returns at most 100 matches, and the function follows `PaginationToken` until the last page before it deduplicates. When `targetRegions` is set, only those regions are searched. Each discovered DB instance is described for `DBClusterIdentifier`. A member instance is rewritten to its parent cluster ARN, and each cluster is processed once, even when the cluster itself was not tagged. After that, remaining tagged DB instances are described for `ReadReplicaDBInstanceIdentifiers` and `ReadReplicaSourceDBInstanceIdentifier`. When the source and every replica in the chain are tagged targets in the searched regions of the same account, a stop processes leaf replicas first and then the source, and a start waits until the source is `available` before starting the replicas. A chain is skipped with a reason when a related instance is not a tagged target, is in another account, is outside the searched regions, or the chain is circular. Each remaining resource is started or stopped in the region taken from its ARN.
 
 The function then checks that resource every `resourceWait.intervalSeconds` until it is available or stopped, or until `resourceWait.maxSeconds` elapses. A stop also waits through `storage-optimization`. A start that sees `storage-optimization` waits until the status is `stopped`, then starts the database. `configuring-iam-database-auth` and `configuring-log-exports` are waited on the same way. A stop that sees `backing-up` before it calls stop does not wait and does not fail. The result status is `deferred`, and the reason says the next stop schedule will try again. When Slack is enabled, that reason is posted in the thread. A start still waits through `backing-up`. After stop has been called, a later `backing-up` status is waited on like any other transition. When Slack is enabled, it posts progress and, by default, a message when the wait limit is exceeded.
 
@@ -83,11 +85,11 @@ new RDSDatabaseRunningScheduleStack(app, 'RDSDatabaseRunningScheduleStack', {
 app.synth();
 ```
 
-This uses the default schedules: start at 07:50 UTC and stop at 19:05 UTC, Monday–Friday. Slack notifications and failure detection are off. Every region enabled for the account is searched.
+This uses the default schedules: start at 07:50 UTC and stop at 19:05 UTC, Monday–Friday. Slack notifications, failure detection, and saturation detection are off. Every region enabled for the account is searched.
 
 Deploy checklist:
 
-1. Install this package and its peers (`aws-cdk-lib`, `constructs`, `lambda-failure-detector`) in your CDK app.
+1. Install this package and its peers (`aws-cdk-lib`, `constructs`, `lambda-failure-detector`, `lambda-saturation-detector`) in your CDK app.
 2. Tag the RDS DB instances or Aurora clusters you want to control with the same `tagKey` and one of the `tagValues`.
 3. Only when you enable Slack, create the Secrets Manager secret first (see [Slack secret](#slack-secret)).
 4. From the CDK app: `npx cdk deploy RDSDatabaseRunningScheduleStack`
@@ -113,7 +115,25 @@ new RDSDatabaseRunningScheduler(scope, 'RDSDatabaseRunningScheduler', {
 });
 ```
 
-To be alerted when a run fails, enable failure detection and pass an SNS topic you already own:
+### Saturation detection
+
+To be alerted when an invocation nears the function timeout, enable saturation detection and pass an SNS topic you already own. Alarms are created only when `enabled` is `true`. The construct does not create an SNS topic. Omit `alarmTopic` and the alarms have no notification actions. The Duration alarms watch each invocation that is not paused on a durable wait. They do not measure the durable `executionTimeout`. The p95 alarm fires at 80% of the 15-minute timeout, and the p99 alarm fires at 90%.
+
+```typescript
+import { Topic } from 'aws-cdk-lib/aws-sns';
+
+new RDSDatabaseRunningScheduler(scope, 'RDSDatabaseRunningScheduler', {
+  targetResource: { tagKey: 'WorkHoursRunning', tagValues: ['YES'] },
+  saturationDetection: {
+    enabled: true,
+    alarmTopic: Topic.fromTopicArn(scope, 'AlarmTopic', 'arn:aws:sns:ap-northeast-1:123456789012:alarm-topic'),
+  },
+});
+```
+
+### Failure detection
+
+To be alerted when a run fails, enable failure detection and pass an SNS topic you already own. Alarms are created only when `enabled` is `true`. The construct does not create an SNS topic. Omit `alarmTopic` and the alarms have no notification actions.
 
 ```typescript
 import { Topic } from 'aws-cdk-lib/aws-sns';
@@ -144,7 +164,7 @@ new RDSDatabaseRunningScheduler(scope, 'RDSDatabaseRunningScheduler', {
 
 The Stack takes the same props, so the same options work with `RDSDatabaseRunningScheduleStack`.
 
-For Aurora, tagging the cluster is sufficient. If member DB instances inherit the same tag, the Lambda automatically excludes them when the parent cluster is also targeted, so cluster-level start/stop is applied once without conflicting instance-level operations.
+For Aurora, tagging the cluster is sufficient. If only member DB instances carry the tag, the Lambda reads `DBClusterIdentifier` and applies cluster-level start/stop once, without conflicting instance-level operations. Start and stop IAM allows those cluster calls only when the cluster itself has the same `tagKey` and one of the `tagValues`. If the cluster lacks that tag, the start or stop is denied and that resource fails.
 
 ### Slack secret
 
@@ -168,7 +188,8 @@ Slack is optional. Only when `notification.slack.enable` is `SlackNotificationEn
 | `enableScheduling` | `SchedulingEnable` | No | Whether start and stop schedules are enabled. `ENABLED` or `DISABLED`. Default: `ENABLED`. |
 | `startSchedule` | `Schedule` | No | Start schedule. Default: 07:50 UTC, MON–FRI. |
 | `stopSchedule` | `Schedule` | No | Stop schedule. Default: 19:05 UTC, MON–FRI. |
-| `failureDetection` | `LambdaFailureDetection` | No | Opt-in CloudWatch failure detection from [lambda-failure-detector](https://www.npmjs.com/package/lambda-failure-detector). Alarms are created only when `enabled` is `true`. `alarmTopic` is an optional existing SNS topic for every alarm. Default: no failure detection resources. |
+| `failureDetection` | `RDSDatabaseRunningSchedulerFailureDetectionProps` | No | Opt-in CloudWatch failure detection from [lambda-failure-detector](https://www.npmjs.com/package/lambda-failure-detector). Alarms are created only when `enabled` is `true`. `alarmTopic` is an optional existing SNS topic for every alarm. Default: no failure detection resources. |
+| `saturationDetection` | `RDSDatabaseRunningSchedulerSaturationDetectionProps` | No | Opt-in CloudWatch saturation detection from [lambda-saturation-detector](https://www.npmjs.com/package/lambda-saturation-detector). Duration alarms are created only when `enabled` is `true`. `alarmTopic` is an optional existing SNS topic for those alarms. Default: no saturation detection resources. |
 
 ### Schedule
 
@@ -207,6 +228,20 @@ Slack is optional. Only when `notification.slack.enable` is `SlackNotificationEn
 | `intervalSeconds` | `number` | No | Seconds between status checks. Positive integer. Default: `60`. |
 | `maxSeconds` | `number` | No | Maximum accumulated wait seconds for one resource. Positive integer, greater than or equal to `intervalSeconds`, and at most `6900`. A stop that sees `backing-up` before calling stop does not use this budget. Default: `1800`. |
 
+### FailureDetection
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `enabled` | `boolean` | No | Create failure alarms when `true`. Default: no failure detection resources. |
+| `alarmTopic` | `sns.ITopic` | No | Existing SNS topic for the failure alarms. Omit it to create the alarms without notification actions. |
+
+### SaturationDetection
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `enabled` | `boolean` | No | Create Duration alarms when `true`. Default: no saturation detection resources. |
+| `alarmTopic` | `sns.ITopic` | No | Existing SNS topic for the Duration alarms. Omit it to create the alarms without notification actions. |
+
 ## API
 
 See [API.md](./API.md).
@@ -216,7 +251,8 @@ See [API.md](./API.md).
 - **Node.js**: >= 20.0.0
 - **AWS CDK**: ^2.232.0
 - **constructs**: ^10.5.1
-- **lambda-failure-detector**: ^0.2.1 (peer dependency, used only when `failureDetection.enabled` is `true`)
+- **lambda-failure-detector**: ^0.4.4 (peer dependency, used only when `failureDetection.enabled` is `true`)
+- **lambda-saturation-detector**: ^0.2.4 (peer dependency, used only when `saturationDetection.enabled` is `true`)
 - **AWS**: Account and region with permissions to create EventBridge Scheduler, Lambda, IAM, and CloudWatch Logs; RDS describe/start/stop permissions for targeted resources. Start/stop IAM is scoped to DB instance and cluster ARNs in the account and to `aws:ResourceTag` matching `targetResource`. Resource Groups Tagging API access (`tag:GetResources`) and `ec2:DescribeRegions` are required for resource discovery. Secrets Manager access is required only when Slack notifications are enabled.
 
 ## Notes
@@ -232,11 +268,12 @@ Start with the Lambda log group (`/aws/lambda/<function name>`). It keeps logs f
 When nothing seems to happen, check these in order:
 
 1. The schedules were not created with `enableScheduling: SchedulingEnable.DISABLED`.
-2. The resources carry the exact `tagKey` and one of the `tagValues`.
+2. The resources carry the exact `tagKey` and one of the `tagValues`. For Aurora, start and stop run against the cluster, so the cluster itself must carry that tag even when only a member instance was discovered. Without the tag on the cluster, IAM denies the cluster start or stop and that resource fails.
 3. The resources are in a searched region: every enabled region by default, or only `targetRegions` when it is set.
 4. The resource is not a cluster that no longer exists, which is skipped silently. A DB instance that no longer exists fails that resource instead.
 5. A stop of RDS Custom, Aurora Serverless v1, or a global database cluster that cannot be stopped is skipped with a reason in the execution result and, when Slack is enabled, in the thread. That skip does not fail the run.
-6. A database still running after the stop schedule may have been deferred because an automatic backup was in progress. The execution result and, when Slack is enabled, the thread say the next stop schedule will try again. That deferral does not fail the run.
+6. A read replica chain is skipped with a reason when the source or a replica is missing from the tagged targets, is in another account, is outside the searched regions, or the chain is circular. Tag every instance in the chain, and search every region those instances live in. That skip does not fail the run.
+7. A database still running after the stop schedule may have been deferred because an automatic backup was in progress. The execution result and, when Slack is enabled, the thread say the next stop schedule will try again. That deferral does not fail the run.
 
 When Slack messages are missing, confirm the secret exists, contains `token` and `channel`, and that `notification.slack.enable` is `ENABLED`. A secret that cannot be read fails the run.
 
