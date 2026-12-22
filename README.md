@@ -28,7 +28,7 @@ This AWS CDK construct controls the start and stop of RDS DB instances and Auror
 
 ## How it works
 
-EventBridge Scheduler runs a start cron and a stop cron. Each one invokes a durable Lambda function. A failed invocation is retried at most twice, and only while the original event is less than 2 hours old. That window matches the durable execution timeout. One invocation times out after 15 minutes, and the execution history is kept for 1 day. The invocation timeout, the execution timeout, and the history retention are not configurable via props today. On the default schedule the retry window ends before the opposite cron, so a failed stop is not run again after the next start.
+EventBridge Scheduler runs a start cron and a stop cron. Each one invokes the published `live` alias of a durable Lambda function. A failed invocation is retried at most twice, and only while the original event is less than 2 hours old. That window matches the durable execution timeout. One invocation times out after 15 minutes, and the execution history is kept for 1 day. The invocation timeout, the execution timeout, and the history retention are not configurable via props today. On the default schedule the retry window ends before the opposite cron, so a failed stop is not run again after the next start.
 
 The function lists the regions enabled for the account and searches each one with the Resource Groups Tagging API for RDS DB instances and Aurora clusters that match `targetResource`. The Tagging API returns only the resources of the region it is called in, so each region is searched separately. Each `GetResources` call returns at most 100 matches, and the function follows `PaginationToken` until the last page before it deduplicates. When `targetRegions` is set, only those regions are searched. Each discovered DB instance is described for `DBClusterIdentifier`. A member instance is rewritten to its parent cluster ARN, and each cluster is processed once, even when the cluster itself was not tagged. After that, remaining tagged DB instances are described for `ReadReplicaDBInstanceIdentifiers` and `ReadReplicaSourceDBInstanceIdentifier`. When the source and every replica in the chain are tagged targets in the searched regions of the same account, a stop processes leaf replicas first and then the source, and a start waits until the source is `available` before starting the replicas. A chain is skipped with a reason when a related instance is not a tagged target, is in another account, is outside the searched regions, or the chain is circular. Each remaining resource is started or stopped in the region taken from its ARN.
 
@@ -115,7 +115,9 @@ new RDSDatabaseRunningScheduler(scope, 'RDSDatabaseRunningScheduler', {
 });
 ```
 
-To be alerted when an invocation nears the function timeout, enable saturation detection and pass an SNS topic you already own. The Duration alarms watch each invocation that is not paused on a durable wait. They do not measure the durable `executionTimeout`. The p95 alarm fires at 80% of the 15-minute timeout, and the p99 alarm fires at 90%.
+### Saturation detection
+
+To be alerted when an invocation nears the function timeout, enable saturation detection and pass an SNS topic you already own. Alarms are created only when `enabled` is `true`. The construct does not create an SNS topic. Omit `alarmTopic` and the alarms have no notification actions. The Duration alarms watch each invocation that is not paused on a durable wait. They do not measure the durable `executionTimeout`. The p95 alarm fires at 80% of the 15-minute timeout, and the p99 alarm fires at 90%.
 
 ```typescript
 import { Topic } from 'aws-cdk-lib/aws-sns';
@@ -129,7 +131,9 @@ new RDSDatabaseRunningScheduler(scope, 'RDSDatabaseRunningScheduler', {
 });
 ```
 
-To be alerted when a run fails, enable failure detection and pass an SNS topic you already own:
+### Failure detection
+
+To be alerted when a run fails, enable failure detection and pass an SNS topic you already own. Alarms are created only when `enabled` is `true`. The construct does not create an SNS topic. Omit `alarmTopic` and the alarms have no notification actions.
 
 ```typescript
 import { Topic } from 'aws-cdk-lib/aws-sns';
